@@ -50,9 +50,9 @@ def scope_worker_budget(cfg: Config) -> Config:
     """Cap every worker-facing timeout at `evolve.worker_budget.max_minutes`.
 
     `evolve.md` section 2.2: the outer budget always wins. The CLI adapter takes the
-    *max* of the agent timeout and `security.cli_timeout_ms`, so both have to come down
-    for the cap to bind. Judge stage timeouts are deliberately untouched -- the judge is
-    not the worker.
+    *max* of the agent timeout, `security.cli_timeout_ms`, and
+    `budget.max_agent_time_sec`, so all three have to come down for the cap to bind.
+    Judge stage timeouts are deliberately untouched -- the judge is not the worker.
     """
     budget_sec = float(cfg.evolve.worker_budget.max_minutes) * 60.0
     agents = [
@@ -62,7 +62,16 @@ def scope_worker_budget(cfg: Config) -> Config:
         cfg.security,
         cli_timeout_ms=int(min(cfg.security.cli_timeout_ms, budget_sec * 1000)),
     )
-    return replace(cfg, agents=agents, security=security)
+    max_agent_time = cfg.budget.max_agent_time_sec
+    budget = replace(
+        cfg.budget,
+        max_agent_time_sec=(
+            budget_sec
+            if max_agent_time is None
+            else min(max_agent_time, budget_sec)
+        ),
+    )
+    return replace(cfg, agents=agents, security=security, budget=budget)
 
 
 def scope_debate_agents(cfg: Config) -> Config:
@@ -166,7 +175,7 @@ def apply_writes_policy(cfg: Config, writes: Tuple[FileWrite, ...], root: Path) 
         return 0
     policy = cfg.task.tool_policy
     if not policy.allow_workspace_write:
-        raise ConfigError("task tool policy forbids workspace writes")
+        raise VariationPolicyError("task tool policy forbids workspace writes")
     resolved_root = root.resolve()
     applied = 0
     for write in writes:
@@ -208,6 +217,7 @@ def run_commands_policy(
     commands: Tuple[str, ...],
     root: Path,
     budget_sec: Optional[float] = None,
+    run_id: Optional[str] = None,
 ) -> List[str]:
     """Policy-bound local commands inside the worktree (mirrors tasks runtime).
 
@@ -219,9 +229,12 @@ def run_commands_policy(
     if not commands:
         return []
     if not policy.allow_local_commands:
-        raise ConfigError("task tool policy forbids local commands")
+        raise VariationPolicyError("task tool policy forbids local commands")
     judge = cfg.evolve.judge
     env = scrubbed_env(judge.env_passthrough, network=judge.network)
+    if run_id:
+        env["FREEMAD_EVOLVE_RUN_ID"] = run_id
+        env["COMPOSE_PROJECT_NAME"] = f"freemad-{run_id}"
     if judge.container.enabled:
         require_runtime(judge.container)
     per_call = cfg.security.cli_timeout_ms / 1000.0
@@ -260,6 +273,7 @@ def run_commands_policy(
                 uid_gid=(
                     f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else None
                 ),
+                owner_run_id=run_id,
             )
             run_kwargs: dict = {}
         else:
@@ -292,16 +306,27 @@ def run_commands_policy(
 
 
 def build_worker_request(
-    run_id: str, iteration: int, requirement: str, worktree: Path
+    run_id: str,
+    iteration: int,
+    requirement: str,
+    worktree: Path,
+    *,
+    cfg: Config,
 ) -> TaskRequest:
+    allowed_actions: List[ActionKind] = []
+    if cfg.task.tool_policy.allow_workspace_write:
+        allowed_actions.append(ActionKind.WRITE_FILE)
+    if cfg.task.tool_policy.allow_local_commands:
+        allowed_actions.append(ActionKind.RUN_COMMAND)
     return TaskRequest(
         task_id=f"{run_id}-it{iteration}",
         goal=requirement,
         stage=TaskStage.EXECUTE,
         role=TaskRole.IMPLEMENTER,
         workspace_root=str(worktree),
-        allowed_actions=(ActionKind.WRITE_FILE, ActionKind.RUN_COMMAND),
+        allowed_actions=tuple(allowed_actions),
         required_output_kind=ArtifactKind.PATCH,
+        runtime_owner_id=run_id or None,
     )
 
 
@@ -350,7 +375,9 @@ class SingleAgentOperator:
             self._cfg.evolve.knowledge_paths,
             root=worktree,
         )
-        request = build_worker_request(run_id, iteration, requirement, worktree)
+        request = build_worker_request(
+            run_id, iteration, requirement, worktree, cfg=self._cfg
+        )
         try:
             response = agent.act(request)
         except Exception as exc:  # noqa: BLE001 - worker failure becomes an outcome
@@ -369,6 +396,7 @@ class SingleAgentOperator:
                 response.commands,
                 worktree,
                 budget_sec=_remaining_budget(self._cfg, started),
+                run_id=run_id,
             )
         except VariationPolicyError as exc:
             return VariationOutcome(
@@ -485,7 +513,9 @@ class DebateOperator:
             )
 
         mandate = build_implementation_mandate(plan)
-        request = build_worker_request(run_id, iteration, mandate, worktree)
+        request = build_worker_request(
+            run_id, iteration, mandate, worktree, cfg=self._cfg
+        )
         try:
             response = implementer.act(request)
         except Exception as exc:  # noqa: BLE001 - implementer failure becomes an outcome
@@ -507,6 +537,7 @@ class DebateOperator:
                 response.commands,
                 worktree,
                 budget_sec=_remaining_budget(self._cfg, started),
+                run_id=run_id,
             )
         except VariationPolicyError as exc:
             return VariationOutcome(

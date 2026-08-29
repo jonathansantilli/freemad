@@ -57,6 +57,21 @@ freemad evolve answer <run_id> "try memoizing partial sums" --config evolve.yaml
 freemad evolve answer <run_id> --decline --config evolve.yaml
 ```
 
+`pause` is cooperative and takes effect at an iteration boundary. `stop` is
+preemptive: CLI-driven runs execute under a uniquely tokened controller recorded in
+the Evolve store. A second `stop` process authenticates that token against the live
+controller's command line before freezing and terminating its complete descendant
+tree. It never signals a PID it cannot authenticate, and terminal runs are not
+rewritten by later stop or resume commands.
+
+Evolve-owned Docker resources use the exact label
+`com.freemad.evolve.run=<run_id>`. The same run identifier is exported to worker and
+judge processes as `FREEMAD_EVOLVE_RUN_ID`; `COMPOSE_PROJECT_NAME` is set to
+`freemad-<run_id>`. Cleanup queries Docker by that exact label and removes only the
+returned container IDs after a variation, at controller exit, and on preemptive stop.
+Workers that invoke `docker run` directly are explicitly required to attach the label;
+protected evaluators should use the exported identifier rather than inventing one.
+
 A runnable proving ground lives in `examples/evolve_toy/` (with a comparison
 harness, `compare_operators.py`, that runs the same toy under both variation
 operators). A real-domain example lives in `examples/evolve_dependency_update/`.
@@ -100,7 +115,9 @@ fine while retuning a gate is a `FATAL_ERROR`.
 
 Death is cheap: every event is fsynced (SQLite WAL + `synchronous=FULL`) before
 any decision is derived from it, so a `kill -9` anywhere costs at most one
-iteration on resume. Orphan worktrees are cleaned up automatically.
+iteration on resume. Orphan worktrees are cleaned up automatically. A run that was
+explicitly stopped is terminal; crash recovery resumes a persisted `RUNNING` run, not
+a `STOPPED` or `FAILED` run.
 
 ## Configuration
 

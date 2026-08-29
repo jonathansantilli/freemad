@@ -9,7 +9,8 @@ from typing import Optional, Sequence
 
 
 from freemad.agents.base import Agent
-from freemad.config import Config, load_config
+from freemad.config import Config, ConfigError, load_config
+from freemad.evolve.lineage import Lineage, LineageError
 from freemad.evolve.orchestrator import EvolveOrchestrator
 from freemad.tasks.models import TaskRequest, TaskResponse
 from freemad.types import EvolveRunStatus, EvolveStopReason, GateOp, IterationOutcome
@@ -201,6 +202,29 @@ class TestBaseline:
         assert final.stop_reason == EvolveStopReason.FATAL_ERROR.value
         assert "baseline_gate_failed" in (final.error or "")
 
+    def test_lineage_failure_while_tagging_baseline_is_persisted_as_fatal(
+        self, toy_repo, tmp_path, monkeypatch
+    ):
+        cfg = make_config(toy_repo, tmp_path)
+        orch = build_orchestrator(cfg, [])
+        snap = orch.create_run("goal")
+        snap = orch.resume(snap.run_id)
+
+        def fail_tag(_self, _iteration, _sha):
+            raise LineageError("tag creation failed")
+
+        monkeypatch.setattr(Lineage, "tag_version", fail_tag)
+        final = orch.step(snap.run_id)
+        persisted = orch.status(snap.run_id)
+        events = orch._store.list_events(snap.run_id)
+        orch.close()
+
+        assert final.status == EvolveRunStatus.FAILED
+        assert persisted.status == EvolveRunStatus.FAILED
+        assert final.stop_reason == EvolveStopReason.FATAL_ERROR.value
+        assert final.error == "lineage failure: tag creation failed"
+        assert events[-1].kind.value == "run_stopped"
+
     def test_manifest_change_midrun_is_fatal(self, toy_repo, tmp_path):
         cfg = make_config(toy_repo, tmp_path)
         orch = build_orchestrator(cfg, [])
@@ -225,6 +249,28 @@ class TestBaseline:
 
 
 class TestIterations:
+    def test_runtime_config_error_is_persisted_as_fatal(
+        self, toy_repo, tmp_path, monkeypatch
+    ):
+        cfg = make_config(toy_repo, tmp_path)
+        orch = build_orchestrator(cfg, [])
+        snap = orch.create_run("goal")
+        snap = orch.resume(snap.run_id)
+        baseline = orch.step(snap.run_id)
+
+        def fail_iteration(_snapshot):
+            raise ConfigError("runtime policy contradiction")
+
+        monkeypatch.setattr(orch, "_run_iteration", fail_iteration)
+        final = orch.step(baseline.run_id)
+        persisted = orch.status(baseline.run_id)
+        orch.close()
+
+        assert final.status == EvolveRunStatus.FAILED
+        assert persisted.status == EvolveRunStatus.FAILED
+        assert final.stop_reason == EvolveStopReason.FATAL_ERROR.value
+        assert final.error == "configuration failure: runtime policy contradiction"
+
     def test_improvement_committed_tagged_branch_advanced_target_reached(
         self, toy_repo, tmp_path
     ):

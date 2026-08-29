@@ -71,10 +71,12 @@ def test_build_task_prompt_embeds_stage_role_and_actions() -> None:
     assert '"allowed_actions"' in prompt
     assert '"write_file"' in prompt
     assert '"run_command"' in prompt
+    assert "Do not include commands you already ran" in prompt
 
 
 def test_cli_adapter_act_parses_structured_json(monkeypatch) -> None:
     adapter = _build_adapter()
+    called_from: list[str | None] = []
     request = TaskRequest(
         task_id="task-1",
         goal="Review the change.",
@@ -91,7 +93,9 @@ def test_cli_adapter_act_parses_structured_json(monkeypatch) -> None:
         capture_output: bool,
         timeout: float,
         check: bool,
+        cwd: str | None = None,
     ) -> Any:  # noqa: A002
+        called_from.append(cwd)
         assert cmd[0] == "mycmd"
         assert '"stage": "code_review"' in input
         return SimpleNamespace(
@@ -118,6 +122,46 @@ def test_cli_adapter_act_parses_structured_json(monkeypatch) -> None:
     assert response.commands == ("pytest -q",)
     assert len(response.work_items) == 1
     assert response.work_items[0].status == WorkItemStatus.QUEUED
+    assert called_from == [request.workspace_root]
+
+
+def test_evolve_runtime_owner_is_exported_to_agent_and_prompt(monkeypatch) -> None:
+    adapter = _build_adapter()
+    request = TaskRequest(
+        task_id="run-123-it1",
+        goal="Build the container substrate.",
+        stage=TaskStage.EXECUTE,
+        role=TaskRole.IMPLEMENTER,
+        workspace_root="/repo",
+        allowed_actions=(ActionKind.WRITE_FILE, ActionKind.RUN_COMMAND),
+        runtime_owner_id="run-123",
+    )
+    observed: dict[str, Any] = {}
+
+    def fake_run(
+        cmd: list[str],
+        input: str,
+        text: bool,
+        capture_output: bool,
+        timeout: float,
+        check: bool,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+    ) -> Any:  # noqa: A002
+        observed["input"] = input
+        observed["env"] = env
+        return SimpleNamespace(stdout="{}", stderr="", returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    adapter.act(request)
+
+    assert '"runtime_owner_id": "run-123"' in str(observed["input"])
+    assert "com.freemad.evolve.run=run-123" in str(observed["input"])
+    environment = observed["env"]
+    assert isinstance(environment, dict)
+    assert environment["FREEMAD_EVOLVE_RUN_ID"] == "run-123"
+    assert environment["COMPOSE_PROJECT_NAME"] == "freemad-run-123"
 
 
 def test_cli_adapter_act_parses_structured_sources(monkeypatch) -> None:
@@ -138,7 +182,9 @@ def test_cli_adapter_act_parses_structured_sources(monkeypatch) -> None:
         capture_output: bool,
         timeout: float,
         check: bool,
+        cwd: str | None = None,
     ) -> Any:  # noqa: A002
+        assert cwd == request.workspace_root
         assert '"stage": "research"' in input
         return SimpleNamespace(
             stdout=(

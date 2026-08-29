@@ -8,7 +8,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, List, Optional, Sequence
 
-from freemad.evolve.models import EvolveEvent, EvolveRunSnapshot, ScoreVector
+from freemad.evolve.models import (
+    EvolveEvent,
+    EvolveRunOwner,
+    EvolveRunSnapshot,
+    ScoreVector,
+)
 from freemad.security import Redactor
 from freemad.types import EvolveEventKind, EvolveRunStatus
 
@@ -92,6 +97,13 @@ class EvolveStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_evolve_events_run
                     ON evolve_events (run_id, seq);
+                CREATE TABLE IF NOT EXISTS evolve_run_owners (
+                    run_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    owner_token TEXT NOT NULL,
+                    command_token TEXT NOT NULL,
+                    acquired_at_ms INTEGER NOT NULL
+                );
                 """
             )
             self._conn.commit()
@@ -186,6 +198,51 @@ class EvolveStore:
                 "SELECT * FROM evolve_runs ORDER BY created_at_ms ASC"
             ).fetchall()
         return [_row_to_snapshot(row) for row in rows]
+
+    def claim_run_owner(self, owner: EvolveRunOwner) -> bool:
+        """Claim a run only when no controller is already recorded."""
+        with self._lock:
+            cursor = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO evolve_run_owners (
+                    run_id, pid, owner_token, command_token, acquired_at_ms
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    owner.run_id,
+                    owner.pid,
+                    owner.owner_token,
+                    owner.command_token,
+                    owner.acquired_at_ms,
+                ),
+            )
+            self._conn.commit()
+            return cursor.rowcount == 1
+
+    def get_run_owner(self, run_id: str) -> Optional[EvolveRunOwner]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM evolve_run_owners WHERE run_id = ?", (run_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return EvolveRunOwner(
+            run_id=str(row["run_id"]),
+            pid=int(row["pid"]),
+            owner_token=str(row["owner_token"]),
+            command_token=str(row["command_token"]),
+            acquired_at_ms=int(row["acquired_at_ms"]),
+        )
+
+    def release_run_owner(self, run_id: str, owner_token: str) -> bool:
+        """Release only the lease held by ``owner_token``."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM evolve_run_owners WHERE run_id = ? AND owner_token = ?",
+                (run_id, owner_token),
+            )
+            self._conn.commit()
+            return cursor.rowcount == 1
 
     def append_event(
         self,

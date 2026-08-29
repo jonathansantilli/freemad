@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -10,6 +11,7 @@ from freemad.agents.base import Agent
 from freemad.agents.factory import AgentFactory
 from freemad.config import Config, ConfigError, to_dict
 from freemad.evolve.context import ContextInput, failure_signature, generate_context
+from freemad.evolve.container import ContainerCleanupResult, cleanup_owned_containers
 from freemad.evolve.judge import (
     Judge,
     compare_scores_detail,
@@ -24,12 +26,18 @@ from freemad.evolve.lineage import (
     ProtectedPathTampering,
 )
 from freemad.evolve.models import (
+    EvolveRunOwner,
     EvolveRunSnapshot,
     IterationRecord,
     JudgeVerdict,
     ScoreVector,
     SupervisorDirective,
     VariationResult,
+)
+from freemad.evolve.process_control import (
+    capture_run_owner,
+    process_has_command_token,
+    terminate_owned_process_tree,
 )
 from freemad.evolve.store import EvolveStore
 from freemad.prompts.evolve import build_escalation_question
@@ -147,22 +155,23 @@ class EvolveOrchestrator:
         snapshot = self._require_run(run_id)
         if snapshot.status != EvolveRunStatus.RUNNING:
             return snapshot
-        if snapshot.baseline_score is None:
-            return self._run_baseline(snapshot)
-
-        wall_deadline_ms = snapshot.created_at_ms + (
-            self._cfg.evolve.stop.max_wall_clock_minutes * 60 * 1000
-        )
-        if time.time() * 1000 >= wall_deadline_ms:
-            return self._stop(run_id, EvolveStopReason.WALL_CLOCK)
-
-        if self.fitness_hash() != self._fitness_hash_at_creation(snapshot):
-            return self._fatal_stop(
-                run_id,
-                snapshot,
-                "fitness definition changed mid-run (judge and stop.target are immutable)",
-            )
         try:
+            if snapshot.baseline_score is None:
+                return self._run_baseline(snapshot)
+
+            wall_deadline_ms = snapshot.created_at_ms + (
+                self._cfg.evolve.stop.max_wall_clock_minutes * 60 * 1000
+            )
+            if time.time() * 1000 >= wall_deadline_ms:
+                return self._stop(run_id, EvolveStopReason.WALL_CLOCK)
+
+            if self.fitness_hash() != self._fitness_hash_at_creation(snapshot):
+                return self._fatal_stop(
+                    run_id,
+                    snapshot,
+                    "fitness definition changed mid-run "
+                    "(judge and stop.target are immutable)",
+                )
             return self._run_iteration(snapshot)
         except LineageError as exc:
             # evolve.md section 4.2: there is no state in which the run needs a human to
@@ -170,6 +179,10 @@ class EvolveOrchestrator:
             # stop_reason=None and no RUN_STOPPED event, so an unattended run simply
             # stopped without ever saying so.
             return self._fatal_stop(run_id, snapshot, f"lineage failure: {exc}")
+        except ConfigError as exc:
+            return self._fatal_stop(
+                run_id, snapshot, f"configuration failure: {exc}"
+            )
 
     def pause(self, run_id: str) -> EvolveRunSnapshot:
         snapshot = self._require_run(run_id)
@@ -182,8 +195,20 @@ class EvolveOrchestrator:
 
     def resume(self, run_id: str) -> EvolveRunSnapshot:
         snapshot = self._require_run(run_id)
-        if snapshot.status == EvolveRunStatus.COMPLETED:
-            return snapshot
+        if snapshot.status in (
+            EvolveRunStatus.COMPLETED,
+            EvolveRunStatus.STOPPED,
+            EvolveRunStatus.FAILED,
+        ):
+            raise ConfigError(
+                f"cannot resume terminal evolve run {run_id} "
+                f"(status: {snapshot.status.value})"
+            )
+        if snapshot.status == EvolveRunStatus.WAITING_FOR_HUMAN:
+            raise ConfigError(
+                f"cannot resume evolve run {run_id} while it is waiting for human "
+                "input; use evolve answer"
+            )
         lineage = Lineage(self._cfg, run_id)
         removed = lineage.cleanup_orphan_worktrees()
         self._rebuild_records(run_id)
@@ -198,10 +223,52 @@ class EvolveOrchestrator:
     def stop(
         self, run_id: str, reason: EvolveStopReason = EvolveStopReason.MANUAL
     ) -> EvolveRunSnapshot:
-        return self._stop(run_id, reason)
+        current = self._require_run(run_id)
+        stopped = (
+            current
+            if current.status
+            in (
+                EvolveRunStatus.COMPLETED,
+                EvolveRunStatus.STOPPED,
+                EvolveRunStatus.FAILED,
+            )
+            else self._stop(run_id, reason)
+        )
+        owner = self._store.get_run_owner(run_id)
+        if owner is not None:
+            terminate_owned_process_tree(owner)
+            self._store.release_run_owner(run_id, owner.owner_token)
+        self.cleanup_run_resources(run_id)
+        return stopped
 
     def status(self, run_id: str) -> EvolveRunSnapshot:
         return self._require_run(run_id)
+
+    def claim_run_owner(self, run_id: str, command_token: str) -> EvolveRunOwner:
+        """Acquire the exclusive controller lease for a CLI-driven run."""
+        self._require_run(run_id)
+        existing = self._store.get_run_owner(run_id)
+        if existing is not None:
+            if process_has_command_token(existing.pid, existing.command_token):
+                raise ConfigError(
+                    f"evolve run {run_id} already has an active controller"
+                )
+            self._store.release_run_owner(run_id, existing.owner_token)
+        owner = capture_run_owner(run_id, os.getpid(), command_token)
+        if not self._store.claim_run_owner(owner):
+            raise ConfigError(
+                f"evolve run {run_id} acquired a controller concurrently"
+            )
+        return owner
+
+    def release_run_owner(self, owner: EvolveRunOwner) -> bool:
+        self.cleanup_run_resources(owner.run_id)
+        return self._store.release_run_owner(owner.run_id, owner.owner_token)
+
+    def cleanup_run_resources(self, run_id: str) -> ContainerCleanupResult:
+        return cleanup_owned_containers(
+            self._cfg.evolve.judge.container.runtime, run_id
+        )
 
     # ---------- phases ----------
 
@@ -211,7 +278,7 @@ class EvolveOrchestrator:
         try:
             worktree = lineage.baseline_worktree()
             hashes = lineage.restore_protected(worktree, snapshot.seed_ref)
-            verdict = self._judge.judge_worktree(worktree)
+            verdict = self._judge.judge_worktree(worktree, run_id=run_id)
         finally:
             lineage.remove_worktree(0)
         verdict = replace_hashes(verdict, hashes)
@@ -274,20 +341,26 @@ class EvolveOrchestrator:
         tip_before = lineage.resolve_ref(lineage.run_branch)
         worktree = lineage.create_worktree(iteration)
         try:
-            outcome = operator.propose(
-                context_doc=context_doc,
-                worktree=worktree,
-                directives=tuple(
-                    d.text
-                    for d in active_directives_of(
-                        self._state_for(run_id).directives, snapshot.iteration
-                    )
-                ),
-                agent=worker_agent,
-                run_id=run_id,
-                iteration=iteration,
-                goal=snapshot.goal,
-            )
+            try:
+                outcome = operator.propose(
+                    context_doc=context_doc,
+                    worktree=worktree,
+                    directives=tuple(
+                        d.text
+                        for d in active_directives_of(
+                            self._state_for(run_id).directives, snapshot.iteration
+                        )
+                    ),
+                    agent=worker_agent,
+                    run_id=run_id,
+                    iteration=iteration,
+                    goal=snapshot.goal,
+                )
+            finally:
+                # Agent CLIs can invoke Docker directly. Their process timeout reaps the
+                # client tree, but Docker's daemon owns the actual containers. The exact
+                # run label is the only safe cleanup boundary.
+                self.cleanup_run_resources(run_id)
 
             variation = VariationResult(
                 kind=var.kind,
@@ -341,7 +414,7 @@ class EvolveOrchestrator:
                     score=None,
                     detail=enforce_size(str(exc), 1000, "rejection_detail")[0],
                 )
-            verdict = self._judge.judge_worktree(worktree)
+            verdict = self._judge.judge_worktree(worktree, run_id=run_id)
             try:
                 lineage.verify_protected(worktree, snapshot.seed_ref)
             except ProtectedPathTampering as exc:

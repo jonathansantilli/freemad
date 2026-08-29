@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,21 @@ class TestJudgeIsScrubbed:
 
         assert verdict.score is not None
         assert verdict.score.get("seen") == 1.0, "the escape hatch must actually work"
+
+    def test_evolve_run_id_reaches_the_protected_judge_without_passthrough(
+        self, tmp_path
+    ):
+        (tmp_path / "owner_probe.py").write_text(
+            "import json, os\n"
+            'seen = os.environ.get("FREEMAD_EVOLVE_RUN_ID") == "run-123"\n'
+            'print(json.dumps({"components": {"seen": float(seen)}}))\n'
+        )
+        cfg = _judge_config(tmp_path, f"{sys.executable} owner_probe.py")
+
+        verdict = Judge(cfg).judge_worktree(tmp_path, run_id="run-123")
+
+        assert verdict.score is not None
+        assert verdict.score.get("seen") == 1.0
 
 
 class TestStageCommandSplitting:
@@ -275,6 +291,61 @@ class TestWorkerCannotKillTheRun:
                 ("nosuchbin-zz --go",),
                 tmp_path,
             )
+
+    def test_disabled_commands_are_a_worker_policy_error(self, tmp_path):
+        from freemad.evolve.variation import VariationPolicyError
+
+        cfg = self._policy_cfg()
+        cfg = replace(
+            cfg,
+            task=replace(
+                cfg.task,
+                tool_policy=replace(
+                    cfg.task.tool_policy,
+                    allow_local_commands=False,
+                ),
+            ),
+        )
+        with pytest.raises(VariationPolicyError, match="forbids local commands"):
+            run_commands_policy(cfg, ("python3 -V",), tmp_path)
+
+    def test_disabled_writes_are_a_worker_policy_error(self, tmp_path):
+        from freemad.evolve.variation import VariationPolicyError, apply_writes_policy
+        from freemad.tasks.models import FileWrite
+
+        cfg = self._policy_cfg()
+        cfg = replace(
+            cfg,
+            task=replace(
+                cfg.task,
+                tool_policy=replace(
+                    cfg.task.tool_policy,
+                    allow_workspace_write=False,
+                ),
+            ),
+        )
+        with pytest.raises(VariationPolicyError, match="forbids workspace writes"):
+            apply_writes_policy(cfg, (FileWrite(path="x", content="x"),), tmp_path)
+
+    def test_worker_request_advertises_only_policy_enabled_actions(self, tmp_path):
+        from freemad.evolve.variation import build_worker_request
+        from freemad.types import ActionKind
+
+        cfg = self._policy_cfg()
+        cfg = replace(
+            cfg,
+            task=replace(
+                cfg.task,
+                tool_policy=replace(
+                    cfg.task.tool_policy,
+                    allow_local_commands=False,
+                ),
+            ),
+        )
+        request = build_worker_request(
+            "run", 1, "goal", tmp_path, cfg=cfg
+        )
+        assert request.allowed_actions == (ActionKind.WRITE_FILE,)
 
 
 class TestScalarWhereAListBelongs:

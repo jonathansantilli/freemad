@@ -250,6 +250,14 @@ class TestPauseAndStop:
         assert _evolve_main(["stop", "run-1", "--config", str(cfg)]) == 0
         assert _json_out(capsys)["stop_reason"] == "manual"
 
+    def test_stop_does_not_rewrite_a_completed_run(self, cli_repo, capsys):
+        _, store, cfg = cli_repo
+        _seed_store(store, status=EvolveRunStatus.COMPLETED)
+        assert _evolve_main(["stop", "run-1", "--config", str(cfg)]) == 0
+        payload = _json_out(capsys)
+        assert payload["status"] == EvolveRunStatus.COMPLETED.value
+        assert payload["stop_reason"] is None
+
 
 class TestMissingStore:
     def test_status_names_the_missing_store(self, cli_repo, capsys):

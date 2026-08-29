@@ -13,6 +13,41 @@ from freemad.types import (
 
 
 @dataclass(frozen=True)
+class EvolveRunOwner:
+    """Identity of the process currently driving an Evolve run.
+
+    ``owner_token`` makes store release compare-and-delete safe. ``command_token`` is
+    an unguessable value present in the controller's real argv; the stop path refuses
+    to signal a PID unless that value can still be observed there.
+    """
+
+    run_id: str
+    pid: int
+    owner_token: str
+    command_token: str
+    acquired_at_ms: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "pid": self.pid,
+            "owner_token": self.owner_token,
+            "command_token": self.command_token,
+            "acquired_at_ms": self.acquired_at_ms,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "EvolveRunOwner":
+        return cls(
+            run_id=str(data["run_id"]),
+            pid=int(data["pid"]),
+            owner_token=str(data["owner_token"]),
+            command_token=str(data["command_token"]),
+            acquired_at_ms=int(data["acquired_at_ms"]),
+        )
+
+
+@dataclass(frozen=True)
 class ScoreVector:
     components: Dict[str, float] = field(default_factory=dict)
 

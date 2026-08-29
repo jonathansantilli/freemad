@@ -249,6 +249,7 @@ class TaskRequest:
     required_output_kind: Optional[ArtifactKind] = None
     write_scope: Tuple[str, ...] = ()
     verification_scope: Tuple[str, ...] = ()
+    runtime_owner_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {
@@ -269,6 +270,8 @@ class TaskRequest:
             data["work_item"] = self.work_item.to_dict()
         if self.required_output_kind is not None:
             data["required_output_kind"] = self.required_output_kind.value
+        if self.runtime_owner_id is not None:
+            data["runtime_owner_id"] = self.runtime_owner_id
         return data
 
     def to_prompt_dict(self) -> Dict[str, Any]:

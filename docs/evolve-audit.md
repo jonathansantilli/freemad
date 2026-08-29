@@ -1006,3 +1006,34 @@ entirely. Both should be iteration-level rejections (`WORKER_FAILED`), not run-f
 5. **B3** (protected-path additions) — breaks §4.7; needs a design decision.
 6. **H2/H3** (counters), **H5** (fatal `ConfigError`), then **H4** + the S-series spec deltas.
 7. Repo hygiene (`.gitignore`, embedded `.git`) and ruff before any commit.
+
+---
+
+## Round 11 — preemptive control and resource ownership (2026-08-29)
+
+The Apartment Guardian trial exposed a control-plane failure that the earlier pause and
+SIGKILL tests did not cover: `evolve stop` updated SQLite but did not interrupt the live
+launcher. An in-flight parallel agent call continued, a later critique could still start,
+and agent-started Docker work could outlive the run.
+
+The runtime now gives every CLI-driven `start`, `resume`, and answered continuation a
+single registered controller. Its random token is present in the controller's real argv;
+the stop path verifies that token before signaling, freezes the controller to close the
+child-spawn race, terminates descendants across process sessions, and then terminates the
+controller. A stale or forged PID record is never signaled. `STOPPED`, `FAILED`, and
+`COMPLETED` are terminal and cannot be resurrected or rewritten.
+
+Docker cleanup has the same ownership discipline. Framework containers and protected
+evaluators receive `com.freemad.evolve.run=<run_id>`, workers and judges receive
+`FREEMAD_EVOLVE_RUN_ID` plus a unique Compose project, and cleanup asks the runtime for
+the exact matching container IDs before removing them. Malformed runtime output fails
+closed; unrelated containers are not selected.
+
+Regression evidence:
+
+- a real CLI-started blocking worker and a detached grandchild are both gone after a
+  second CLI invokes `evolve stop`;
+- a PID whose command line lacks the recorded token remains untouched;
+- exact-label cleanup removes only the IDs returned by the matching filter;
+- the affected agent, Evolve, and config suites pass, together with Ruff and mypy on all
+  changed FREE-MAD source.

@@ -79,6 +79,7 @@ def _generous_cfg(toy_repo, tmp_path, minutes: int = 2):
         cfg,
         agents=[dc_replace(a, timeout=3600.0) for a in cfg.agents],
         security=dc_replace(cfg.security, cli_timeout_ms=3_600_000),
+        budget=dc_replace(cfg.budget, max_agent_time_sec=3600.0),
     )
 
 
@@ -91,9 +92,10 @@ class TestS1WorkerBudget:
 
         scoped = scope_worker_budget(cfg)
 
-        # The CLI adapter takes the *max* of the two, so both have to come down.
+        # The CLI adapter takes the *max* of all three, so each has to come down.
         assert [a.timeout for a in scoped.agents] == [120.0] * len(cfg.agents)
         assert scoped.security.cli_timeout_ms == 120_000
+        assert scoped.budget.max_agent_time_sec == 120.0
 
     def test_timeouts_already_under_the_budget_are_untouched(self, toy_repo, tmp_path):
         cfg = make_config(toy_repo, tmp_path, worker_budget={"max_minutes": 30})

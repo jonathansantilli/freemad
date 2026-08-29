@@ -197,7 +197,10 @@ freemad/evolve/
                    #   per the baseline semantics in section 2;
                    #   run() loops step(); resume replays events, rebuilds counters/best,
                    #   cleans orphan worktrees, tolerates a truncated final event row;
-                   #   kill -9 anywhere costs at most one iteration
+                   #   CLI controllers are registered with a unique argv token so stop
+                   #   can authenticate and preempt the exact process tree; run-labelled
+                   #   Docker resources are selectively cleaned; kill -9 anywhere costs
+                   #   at most one iteration
 ```
 
 CLI (`freemad/cli.py`, mirroring task commands):

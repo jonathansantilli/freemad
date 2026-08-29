@@ -9,6 +9,7 @@ from freemad.evolve.judge import (
 from freemad.evolve.lineage import Lineage, LineageError
 from freemad.evolve.models import (
     EvolveEvent,
+    EvolveRunOwner,
     EvolveRunSnapshot,
     GateFailure,
     IterationRecord,
@@ -23,6 +24,7 @@ from freemad.evolve.store import EvolveStore
 __all__ = [
     "ContextInput",
     "EvolveEvent",
+    "EvolveRunOwner",
     "EvolveRunSnapshot",
     "EvolveStore",
     "GateFailure",

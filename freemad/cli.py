@@ -5,6 +5,7 @@ import json
 import shlex
 import subprocess
 import sys
+import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -15,6 +16,7 @@ from freemad.evolve.judge import Judge, target_met
 from freemad.utils.budget import enforce_size
 from freemad.evolve.lineage import Lineage, LineageError
 from freemad.evolve.orchestrator import EvolveOrchestrator
+from freemad.evolve.process_control import capture_run_owner, terminate_owned_process_tree
 from freemad.orchestrator import Orchestrator
 from freemad.task_events import TaskEvent
 from freemad.tasks.orchestrator import TaskOrchestrator
@@ -30,6 +32,61 @@ from freemad.utils.transcript import save_transcript
 
 
 from freemad import __version__ as PACKAGE_VERSION
+
+
+_EVOLVE_CONTROLLER_ENTRYPOINT = (
+    "import sys; from freemad.cli import main; raise SystemExit(main(sys.argv[1:]))"
+)
+
+
+def _launch_evolve_controller(config_path: str, run_id: str) -> int:
+    """Run one Evolve controller whose unique token is observable in its argv."""
+    command_token = str(uuid.uuid4())
+    command = [
+        sys.executable,
+        "-c",
+        _EVOLVE_CONTROLLER_ENTRYPOINT,
+        "evolve",
+        "_run-controller",
+        run_id,
+        "--config",
+        config_path,
+        "--owner-token",
+        command_token,
+    ]
+    controller = subprocess.Popen(command)  # noqa: S603 - fixed internal argv
+    try:
+        return controller.wait()
+    except BaseException:
+        interrupter: EvolveOrchestrator | None = None
+        try:
+            interrupter = EvolveOrchestrator(load_config(path=config_path))
+            interrupter.stop(run_id, EvolveStopReason.MANUAL)
+        except Exception:  # noqa: BLE001 - last-resort process cleanup at CLI boundary
+            owner = capture_run_owner(run_id, controller.pid, command_token)
+            terminate_owned_process_tree(owner)
+        finally:
+            if interrupter is not None:
+                interrupter.close()
+        try:
+            controller.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            owner = capture_run_owner(run_id, controller.pid, command_token)
+            terminate_owned_process_tree(owner, grace_seconds=0.0)
+            controller.wait(timeout=3.0)
+        raise
+
+
+def _run_evolve_controller(
+    orch: EvolveOrchestrator, run_id: str, command_token: str
+) -> tuple[EvolveRunStatus, dict[str, Any]]:
+    owner = orch.claim_run_owner(run_id, command_token)
+    try:
+        snapshot = orch.resume(run_id)
+        final = orch.run(snapshot.run_id)
+        return final.status, final.to_dict()
+    finally:
+        orch.release_run_owner(owner)
 
 
 def _task_payload(orch: TaskOrchestrator, task_id: str) -> dict[str, Any]:
@@ -256,6 +313,11 @@ def _evolve_main(argv: list[str]) -> int:
         "--config", required=True, help="Path to config file (yaml/json)"
     )
 
+    controller = sub.add_parser("_run-controller", help=argparse.SUPPRESS)
+    controller.add_argument("run_id", help=argparse.SUPPRESS)
+    controller.add_argument("--config", required=True, help=argparse.SUPPRESS)
+    controller.add_argument("--owner-token", required=True, help=argparse.SUPPRESS)
+
     args = parser.parse_args(argv)
     if args.evolve_command == "answer" and not args.decline and not args.text:
         parser.error("answer requires guidance text, or --decline to stop the run")
@@ -317,10 +379,17 @@ def _evolve_main(argv: list[str]) -> int:
         if args.evolve_command == "start":
             snapshot = orch.create_run(args.goal)
             print(f"run_id: {snapshot.run_id}", file=sys.stderr, flush=True)
-            snapshot = orch.resume(snapshot.run_id)
-            final = orch.run(snapshot.run_id)
-            print(json.dumps(final.to_dict()))
-            return 0 if final.status == EvolveRunStatus.COMPLETED else 1
+            run_id = snapshot.run_id
+            orch.close()
+            orch = None
+            return _launch_evolve_controller(args.config, run_id)
+
+        if args.evolve_command == "_run-controller":
+            status_value, payload = _run_evolve_controller(
+                orch, args.run_id, args.owner_token
+            )
+            print(json.dumps(payload))
+            return 0 if status_value == EvolveRunStatus.COMPLETED else 1
 
         if args.evolve_command in {"resume", "pause", "stop"}:
             run_id = args.run_id
@@ -328,10 +397,9 @@ def _evolve_main(argv: list[str]) -> int:
                 print(f"config error: unknown evolve run id: {run_id}", file=sys.stderr)
                 return 2
             if args.evolve_command == "resume":
-                orch.resume(run_id)
-                final = orch.run(run_id)
-                print(json.dumps(final.to_dict()))
-                return 0 if final.status == EvolveRunStatus.COMPLETED else 1
+                orch.close()
+                orch = None
+                return _launch_evolve_controller(args.config, run_id)
             if args.evolve_command == "pause":
                 updated = orch.pause(run_id)
             else:
@@ -349,9 +417,9 @@ def _evolve_main(argv: list[str]) -> int:
                 print(json.dumps(updated.to_dict()))
                 return 0
             orch.answer(run_id, args.text)
-            final = orch.run(run_id)
-            print(json.dumps(final.to_dict()))
-            return 0 if final.status == EvolveRunStatus.COMPLETED else 1
+            orch.close()
+            orch = None
+            return _launch_evolve_controller(args.config, run_id)
 
     except ConfigError as e:
         print(f"evolve error: {e}", file=sys.stderr)

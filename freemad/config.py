@@ -378,6 +378,30 @@ def _validate_agents(agents: List[AgentConfig]) -> None:
             raise ConfigError(f"agent {a.id} roles must be valid task roles")
         if any(not isinstance(capability, ActionKind) for capability in a.capabilities):
             raise ConfigError(f"agent {a.id} capabilities must be valid action kinds")
+        if a.type == "openai_codex":
+            shared_flags = list(a.cli_flags)
+            shared_flags.extend(
+                key if key.startswith("-") else f"--{key}"
+                for key in a.cli_args
+            )
+            effective_flag_sets = [
+                shared_flags,
+                *(
+                    [*shared_flags, *mode_flags]
+                    for mode_flags in a.cli_mode_flags.values()
+                ),
+            ]
+            for flags in effective_flag_sets:
+                has_auto_approval = "--approve-for-me" in flags
+                has_explicit_sandbox = any(
+                    flag == "--sandbox" or flag.startswith("--sandbox=")
+                    for flag in flags
+                )
+                if has_auto_approval and has_explicit_sandbox:
+                    raise ConfigError(
+                        f"agent {a.id}: --approve-for-me cannot be combined with "
+                        "--sandbox; automatic approval already uses workspace-write"
+                    )
 
 
 def _validate_topology(top: TopologyConfig, agents: List[AgentConfig]) -> None:

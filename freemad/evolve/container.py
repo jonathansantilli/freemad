@@ -28,10 +28,34 @@ from __future__ import annotations
 import shutil
 import subprocess
 import uuid
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from freemad.config import ContainerConfig
+
+EVOLVE_RUN_LABEL = "com.freemad.evolve.run"
+_CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}")
+_RUN_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+
+
+@dataclass(frozen=True)
+class ContainerCleanupResult:
+    runtime: str
+    run_id: str
+    matched_ids: tuple[str, ...] = ()
+    removed_ids: tuple[str, ...] = ()
+    error: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "runtime": self.runtime,
+            "run_id": self.run_id,
+            "matched_ids": list(self.matched_ids),
+            "removed_ids": list(self.removed_ids),
+            "error": self.error,
+        }
 
 
 class ContainerUnavailable(RuntimeError):
@@ -78,6 +102,7 @@ def build_argv(
     network: bool,
     name: str,
     uid_gid: Optional[str] = None,
+    owner_run_id: Optional[str] = None,
 ) -> List[str]:
     """Wrap `command` so it runs inside a container over `worktree`.
 
@@ -100,6 +125,9 @@ def build_argv(
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
     ]
+
+    if owner_run_id:
+        argv += ["--label", f"{EVOLVE_RUN_LABEL}={owner_run_id}"]
 
     if not network:
         # The real thing, not the proxy-variable approximation it replaces.
@@ -158,9 +186,84 @@ def kill_container(runtime: str, name: str) -> None:
     )
 
 
+def cleanup_owned_containers(runtime: str, run_id: str) -> ContainerCleanupResult:
+    """Force-remove only containers carrying this exact Evolve run label."""
+    if not _RUN_ID.fullmatch(run_id):
+        return ContainerCleanupResult(
+            runtime=runtime,
+            run_id=run_id,
+            error="invalid evolve run id for container cleanup",
+        )
+    if shutil.which(runtime) is None:
+        return ContainerCleanupResult(
+            runtime=runtime,
+            run_id=run_id,
+            error=f"container runtime '{runtime}' is not on PATH",
+        )
+    try:
+        listed = subprocess.run(  # noqa: S603 - fixed runtime operation argv
+            [
+                runtime,
+                "ps",
+                "--all",
+                "--quiet",
+                "--filter",
+                f"label={EVOLVE_RUN_LABEL}={run_id}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ContainerCleanupResult(runtime, run_id, error=str(exc))
+    if listed.returncode != 0:
+        detail = (listed.stderr or listed.stdout or "container listing failed").strip()
+        return ContainerCleanupResult(runtime, run_id, error=detail)
+
+    matched_ids = tuple(line.strip() for line in listed.stdout.splitlines() if line.strip())
+    invalid = tuple(value for value in matched_ids if not _CONTAINER_ID.fullmatch(value))
+    if invalid:
+        return ContainerCleanupResult(
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            error=f"invalid container id returned by runtime: {invalid[0]}",
+        )
+    if not matched_ids:
+        return ContainerCleanupResult(runtime, run_id)
+
+    try:
+        removed = subprocess.run(  # noqa: S603 - fixed runtime operation argv
+            [runtime, "rm", "--force", *matched_ids],
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ContainerCleanupResult(
+            runtime, run_id, matched_ids=matched_ids, error=str(exc)
+        )
+    if removed.returncode != 0:
+        detail = (removed.stderr or removed.stdout or "container removal failed").strip()
+        return ContainerCleanupResult(
+            runtime, run_id, matched_ids=matched_ids, error=detail
+        )
+    return ContainerCleanupResult(
+        runtime,
+        run_id,
+        matched_ids=matched_ids,
+        removed_ids=matched_ids,
+    )
+
+
 __all__ = [
     "ContainerUnavailable",
+    "ContainerCleanupResult",
+    "EVOLVE_RUN_LABEL",
     "build_argv",
+    "cleanup_owned_containers",
     "container_name",
     "kill_container",
     "require_runtime",

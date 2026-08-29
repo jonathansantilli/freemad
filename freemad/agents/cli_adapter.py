@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 import subprocess
 import time
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import json
 
 from freemad.config import AgentConfig, Config, ConfigError
@@ -50,7 +51,47 @@ class CLIAdapter(Agent):
         if exe not in (self.cfg.security.cli_allowed_commands or []):
             raise ConfigError(f"cli command '{exe}' not in allowlist")
 
-    def _run_cli(self, input_text: str, mode: str) -> Tuple[str, float, bool]:
+    def _execute_cli_process(
+        self,
+        cmd: List[str],
+        input_text: str,
+        timeout_s: float,
+        cwd: Optional[str],
+        environment: Optional[Dict[str, str]] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Execute one CLI call; specialized adapters may strengthen lifecycle control."""
+        kwargs: Dict[str, Any] = {}
+        if cwd is not None:
+            kwargs["cwd"] = cwd
+        if environment is not None:
+            kwargs["env"] = environment
+        if not kwargs:
+            return subprocess.run(
+                cmd,
+                input=input_text,
+                text=True,
+                capture_output=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        return subprocess.run(
+            cmd,
+            input=input_text,
+            text=True,
+            capture_output=True,
+            timeout=timeout_s,
+            check=False,
+            **kwargs,
+        )
+
+    def _run_cli(
+        self,
+        input_text: str,
+        mode: str,
+        *,
+        cwd: Optional[str] = None,
+        environment: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, float, bool]:
         if not self.agent_cfg.cli_command:
             raise ConfigError(f"agent {self.agent_cfg.id} missing cli_command")
         cmd = shlex.split(self.agent_cfg.cli_command)
@@ -118,14 +159,10 @@ class CLIAdapter(Agent):
                 timeout=timeout_s,
                 agent=self.agent_cfg.id,
                 mode=mode,
+                cwd=cwd,
             )
-        proc = subprocess.run(
-            cmd,
-            input=input_text,
-            text=True,
-            capture_output=True,
-            timeout=timeout_s,
-            check=False,
+        proc = self._execute_cli_process(
+            cmd, input_text, timeout_s, cwd, environment
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000
         stdout = (proc.stdout or "").strip()
@@ -281,8 +318,18 @@ class CLIAdapter(Agent):
                 self.cfg.budget.max_tokens_per_agent_per_round,
                 label="task_prompt",
             )
+        environment: Optional[Dict[str, str]] = None
+        if request.runtime_owner_id:
+            environment = dict(os.environ)
+            environment["FREEMAD_EVOLVE_RUN_ID"] = request.runtime_owner_id
+            environment["COMPOSE_PROJECT_NAME"] = (
+                f"freemad-{request.runtime_owner_id}"
+            )
         raw, _elapsed_ms, _cached = self._run_cli(
-            prompt, mode=f"task-{request.stage.value}"
+            prompt,
+            mode=f"task-{request.stage.value}",
+            cwd=request.workspace_root,
+            environment=environment,
         )
         return self._parse_task_response(raw, request=request)
 

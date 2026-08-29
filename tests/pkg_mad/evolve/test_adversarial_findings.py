@@ -253,6 +253,37 @@ class TestNoOpCandidateIsRejectedNotFatal:
         assert final.status == EvolveRunStatus.RUNNING
 
 
+class TestEvolveOwnedTagsIgnoreAmbientSigningPolicy:
+    """Operator Git signing preferences must not break Evolve's lightweight tags."""
+
+    def test_tag_version_forces_a_lightweight_unsigned_tag(self, toy_repo, tmp_path):
+        cfg = make_config(toy_repo, tmp_path)
+        _git(toy_repo, "config", "tag.gpgSign", "true")
+        _git(toy_repo, "config", "core.editor", "false")
+        lineage = Lineage(cfg, "signed-tags")
+        lineage.init_run_branch(lineage.resolve_ref("HEAD"))
+        tag = lineage.tag_name(0)
+        try:
+            created = lineage.tag_version(0, lineage.resolve_ref("HEAD"))
+            object_type = subprocess.run(
+                ["git", "cat-file", "-t", created],
+                cwd=str(toy_repo),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            assert created == tag
+            assert object_type == "commit"
+        finally:
+            subprocess.run(
+                ["git", "tag", "-d", tag],
+                cwd=str(toy_repo),
+                capture_output=True,
+                check=False,
+            )
+            lineage.delete_run_branch()
+
+
 class TestScalarConfigIsRejected:
     def test_protected_paths_as_a_bare_string(self, tmp_path):
         repo = _repo_with_nested_protected(tmp_path)

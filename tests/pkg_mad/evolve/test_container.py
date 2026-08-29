@@ -22,8 +22,10 @@ import pytest
 
 from freemad.config import ConfigError, ContainerConfig, load_config
 from freemad.evolve.container import (
+    EVOLVE_RUN_LABEL,
     ContainerUnavailable,
     build_argv,
+    cleanup_owned_containers,
     container_name,
     require_runtime,
     runtime_available,
@@ -102,8 +104,79 @@ class TestArgvConstruction:
         assert argv[-2:] == ["python", "bench.py"]
         assert argv[-3] == IMAGE
 
+    def test_run_owned_container_carries_an_exact_cleanup_label(self):
+        cfg = ContainerConfig(enabled=True, image=IMAGE)
+        argv = build_argv(
+            cfg,
+            ["true"],
+            Path("/tmp/wt"),
+            {},
+            network=False,
+            name="owned",
+            owner_run_id="run-123",
+        )
+        labels = [argv[i + 1] for i, value in enumerate(argv) if value == "--label"]
+        assert labels == [f"{EVOLVE_RUN_LABEL}=run-123"]
+
     def test_names_are_unique_so_a_timeout_can_kill_the_right_one(self):
         assert container_name() != container_name()
+
+
+class TestOwnedContainerCleanup:
+    def test_cleanup_removes_only_ids_returned_by_the_exact_label_filter(
+        self, monkeypatch
+    ):
+        owned_a = "a" * 64
+        owned_b = "b" * 64
+        preexisting = "c" * 64
+        calls: list[list[str]] = []
+
+        class Completed:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout: str = "") -> None:
+                self.stdout = stdout
+
+        def fake_run(argv, **_):  # type: ignore[no-untyped-def]
+            calls.append(list(argv))
+            if argv[1] == "ps":
+                return Completed(f"{owned_a}\n{owned_b}\n")
+            return Completed()
+
+        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
+        monkeypatch.setattr("freemad.evolve.container.subprocess.run", fake_run)
+
+        result = cleanup_owned_containers("docker", "run-123")
+
+        assert result.removed_ids == (owned_a, owned_b)
+        assert result.error is None
+        assert calls[0] == [
+            "docker",
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            f"label={EVOLVE_RUN_LABEL}=run-123",
+        ]
+        assert calls[1] == ["docker", "rm", "--force", owned_a, owned_b]
+        assert preexisting not in calls[1]
+
+    def test_cleanup_fails_closed_on_malformed_runtime_output(self, monkeypatch):
+        class Completed:
+            returncode = 0
+            stdout = "not-a-container-id\n"
+            stderr = ""
+
+        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
+        monkeypatch.setattr(
+            "freemad.evolve.container.subprocess.run", lambda *_args, **_kwargs: Completed()
+        )
+
+        result = cleanup_owned_containers("docker", "run-123")
+
+        assert result.removed_ids == ()
+        assert "invalid container id" in (result.error or "")
 
 
 class TestMissingRuntimeIsFatal:

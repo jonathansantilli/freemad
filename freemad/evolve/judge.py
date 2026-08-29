@@ -220,7 +220,9 @@ class Judge:
     def __init__(self, cfg: Config):
         self._cfg = cfg
 
-    def judge_worktree(self, worktree_path: Path) -> JudgeVerdict:
+    def judge_worktree(
+        self, worktree_path: Path, run_id: Optional[str] = None
+    ) -> JudgeVerdict:
         evolve = self._cfg.evolve
         if evolve.judge.container.enabled:
             # Up front, once per judging: a missing runtime must stop the run rather than
@@ -232,7 +234,7 @@ class Judge:
         failure_detail = ""
 
         for stage in evolve.judge.stages:
-            outcome = self._run_stage(stage, worktree_path)
+            outcome = self._run_stage(stage, worktree_path, run_id=run_id)
             stage_results.append(outcome.result)
             if not outcome.ok:
                 failed_stage = stage.name
@@ -256,11 +258,20 @@ class Judge:
             )[0],
         )
 
-    def _run_stage(self, stage: JudgeStageConfig, worktree_path: Path) -> StageOutcome:
+    def _run_stage(
+        self,
+        stage: JudgeStageConfig,
+        worktree_path: Path,
+        *,
+        run_id: Optional[str] = None,
+    ) -> StageOutcome:
         # shlex, not str.split: `pytest -k "not slow"` is a single argument.
         cmd = shlex.split(stage.command)
         judge = self._cfg.evolve.judge
         env = scrubbed_env(judge.env_passthrough, network=judge.network)
+        if run_id:
+            env["FREEMAD_EVOLVE_RUN_ID"] = run_id
+            env["COMPOSE_PROJECT_NAME"] = f"freemad-{run_id}"
 
         name: Optional[str] = None
         if judge.container.enabled:
@@ -275,6 +286,7 @@ class Judge:
                 uid_gid=(
                     f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else None
                 ),
+                owner_run_id=run_id,
             )
             # The container carries its own environment and working directory.
             run_kwargs: Dict[str, Any] = {}

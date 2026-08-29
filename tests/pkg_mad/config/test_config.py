@@ -43,6 +43,29 @@ class TestConfig(unittest.TestCase):
                 }
             )
 
+    def test_codex_auto_approval_cannot_be_combined_with_explicit_sandbox(self):
+        with self.assertRaisesRegex(
+            ConfigError, "--approve-for-me.*--sandbox"
+        ):
+            load_config(
+                overrides={
+                    "agents": [
+                        {
+                            "id": "a",
+                            "type": "openai_codex",
+                            "cli_mode_flags": {
+                                "task": [
+                                    "--sandbox",
+                                    "workspace-write",
+                                    "--approve-for-me",
+                                ]
+                            },
+                        },
+                        {"id": "b", "type": "openai_codex"},
+                    ]
+                }
+            )
+
     def test_deadlines_ordering(self):
         with self.assertRaises(ConfigError):
             load_config(

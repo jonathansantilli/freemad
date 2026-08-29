@@ -235,6 +235,8 @@ class Lineage:
             "user.name=freemad-evolve",
             "-c",
             "user.email=evolve@freemad.local",
+            "-c",
+            "tag.gpgSign=false",
             "tag",
             "-f",
             tag,
