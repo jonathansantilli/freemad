@@ -382,7 +382,7 @@ class SingleAgentOperator:
             response = agent.act(request)
         except Exception as exc:  # noqa: BLE001 - worker failure becomes an outcome
             return VariationOutcome(
-                result_changed_files=False,
+                result_changed_files=worktree_is_dirty(worktree),
                 self_report="",
                 final_output="",
                 worker_error=enforce_size(str(exc), 1000, "worker_error")[0],
@@ -520,7 +520,7 @@ class DebateOperator:
             response = implementer.act(request)
         except Exception as exc:  # noqa: BLE001 - implementer failure becomes an outcome
             return VariationOutcome(
-                result_changed_files=False,
+                result_changed_files=worktree_is_dirty(worktree),
                 self_report="",
                 final_output=enforce_size(plan, FINAL_OUTPUT_MAX_CHARS, "final_output")[
                     0

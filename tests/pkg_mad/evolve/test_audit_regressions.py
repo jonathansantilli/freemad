@@ -10,6 +10,7 @@ import sys
 
 import json
 from pathlib import Path
+import subprocess
 from typing import Any, Dict, List, Tuple
 
 import pytest
@@ -426,6 +427,52 @@ def test_addition_only_edit_counts_as_a_change(toy_repo, tmp_path):
     assert (
         "memo.py" in produced["diff_stat"]
     ), "the stat must show what would be committed"
+
+
+# --------------------------------------------------------------------------------
+# H6 - a timed-out worker's dirty worktree is a candidate, not an automatic failure
+# --------------------------------------------------------------------------------
+
+
+class _WritesThenTimesOut(Agent):
+    """Leave a valid implementation diff without returning a worker response."""
+
+    def generate(self, requirement: str):  # pragma: no cover - unused by evolve
+        raise NotImplementedError
+
+    def critique_and_refine(
+        self, requirement, own_response, peer_responses
+    ):  # pragma: no cover - unused by evolve
+        raise NotImplementedError
+
+    def act(self, request: TaskRequest) -> TaskResponse:
+        (Path(request.workspace_root) / "impl.py").write_text(
+            FAST_IMPL, encoding="utf-8"
+        )
+        raise subprocess.TimeoutExpired(["codex", "exec"], timeout=45)
+
+
+def test_dirty_worktree_left_by_timed_out_worker_is_judged(toy_repo, tmp_path):
+    """The deterministic judge, not a worker's clean exit, decides fitness."""
+    cfg = make_config(toy_repo, tmp_path)
+    orch = EvolveOrchestrator(cfg)
+    agent = _WritesThenTimesOut(cfg, cfg.agents[0])
+    orch._resolve_agent = lambda: agent  # type: ignore[method-assign]
+    snap = orch.create_run("make total fast")
+    snap = orch.resume(snap.run_id)
+    orch.step(snap.run_id)  # baseline
+    final = orch.step(snap.run_id)
+
+    produced = _events(orch, snap.run_id, EvolveEventKind.VARIATION_PRODUCED)[-1]
+    judged = _events(orch, snap.run_id, EvolveEventKind.CANDIDATE_JUDGED)
+    committed = _events(orch, snap.run_id, EvolveEventKind.CANDIDATE_COMMITTED)
+    orch.close()
+
+    assert produced.payload["produced_changes"] is True
+    assert "timed out" in produced.payload["worker_error"]
+    assert judged, "a dirty timed-out worktree must cross the protected judge boundary"
+    assert committed, "the proven speedup must enter the lineage"
+    assert final.best_sha == committed[-1].payload["sha"]
 
 
 # --------------------------------------------------------------------------------

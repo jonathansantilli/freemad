@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -173,6 +174,61 @@ class TestRealAdapterEndToEnd:
             check=True,
         ).stdout
         assert "n * (n + 1) // 2" in blob
+
+    def test_dirty_edit_survives_a_real_cli_timeout(self, wired):
+        """A CLI final response is optional; a protected judge pass is mandatory."""
+        repo, cfg_path, tmp_path = wired
+        worker = tmp_path / "dirty_timeout_worker.py"
+        worker.write_text(
+            "from pathlib import Path\n"
+            "import time\n"
+            f"Path('impl.py').write_text({FAST!r}, encoding='utf-8')\n"
+            "time.sleep(5)\n",
+            encoding="utf-8",
+        )
+
+        cfg = load_config(path=cfg_path)
+        cfg = replace(
+            cfg,
+            agents=[
+                replace(
+                    cfg.agents[0],
+                    cli_command=f"{sys.executable} {worker}",
+                    timeout=0.2,
+                ),
+                *cfg.agents[1:],
+            ],
+            security=replace(cfg.security, cli_timeout_ms=200),
+            budget=replace(cfg.budget, max_agent_time_sec=0.2),
+        )
+        orch = EvolveOrchestrator(cfg)
+        try:
+            snap = orch.create_run("make total fast")
+            snap = orch.resume(snap.run_id)
+            orch.step(snap.run_id)  # baseline
+            final = orch.step(snap.run_id)
+            events = orch._store.list_events(snap.run_id)
+        finally:
+            orch.close()
+
+        produced = [
+            event
+            for event in events
+            if event.kind == EvolveEventKind.VARIATION_PRODUCED
+        ][-1]
+        judged = [
+            event for event in events if event.kind == EvolveEventKind.CANDIDATE_JUDGED
+        ]
+        committed = [
+            event
+            for event in events
+            if event.kind == EvolveEventKind.CANDIDATE_COMMITTED
+        ]
+        assert produced.payload["produced_changes"] is True
+        assert "timed out" in produced.payload["worker_error"]
+        assert judged
+        assert committed
+        assert final.best_sha == committed[-1].payload["sha"]
 
     def test_the_worker_actually_ran_as_a_subprocess(self, wired):
         """Proven by state only the stub process could have written."""

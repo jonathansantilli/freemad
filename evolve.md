@@ -120,6 +120,13 @@ Decided semantics:
 - **Baseline.** Iteration 0 judges the unmodified seed, tags it `v0`, and does not count against `max_iterations`. If the seed fails its own gate, the run stops `FATAL_ERROR` (payload reason `baseline_gate_failed`). If the seed already satisfies `stop.target`, the run ends `TARGET_REACHED` immediately.
 - **Tamper defense.** Before every JUDGE phase, every path in `judge.protected_paths` is restored from `seed_ref`; SHA-256 of each restored file is stamped into `CANDIDATE_JUDGED`. Worker edits to protected paths are computed on, then overwritten — they can never influence a score. Paths *not* listed are worker-editable and carry zero measurement trust; a valid judge design requires every scored component to derive from at least one protected stage. Domains where tests legitimately change (e.g., dependency updates) satisfy this via a protected characterization/benchmark script while project tests stay editable.
 - **Budgets.** When `variation.kind: debate`, the debate's inner `BudgetGuard` total time is scoped to the remaining `worker_budget` for that iteration — the outer budget always wins. `max_total_cost_usd` is enforced only when all variation agents report cost; otherwise `evolve validate` warns and wall clock is the effective budget.
+- **Worker failure with a diff.** A worker exception or timeout does not make its
+  filesystem changes fit, but it does not erase them before measurement either. If the
+  isolated worktree is clean, the iteration is `WORKER_FAILED`. If it is dirty, the error
+  is recorded and the diff proceeds through protected-path restoration, the deterministic
+  judge, the comparator, and the normal commit/rejection path. The judge remains the sole
+  admission authority; a partial diff is never trusted or committed merely because it
+  exists.
 
 Manifest = the freemad config file's `evolve:` section plus the goal string given on the CLI. Hash the canonical JSON of (goal + EvolveConfig) as `manifest_hash`; stamp into every event; re-verify the judge subsection's hash every iteration and stop with `FATAL_ERROR` on change.
 
@@ -157,12 +164,16 @@ freemad/evolve/
                    #     the agent works directly in the worktree under freemad write policy.
                    #     At run creation, verify the agent actually overrides act() (the base
                    #     implementation raises NotImplementedError); otherwise ConfigError.
+                   #     If act() raises after leaving a dirty worktree, retain the bounded
+                   #     worker error and judge the diff normally; a clean failure remains
+                   #     WORKER_FAILED. The diff, not a final prose response, is the candidate.
                    #   DebateOperator: two steps, both counted against the iteration budget.
                    #     Step 1: a debate (library call into freemad.orchestrator) whose
                    #     requirement embeds the context document and demands competing
                    #     implementation plans. Step 2: the origin agent of the winning answer
                    #     immediately act()s in the worktree on a narrow mandate — "implement
                    #     exactly your winning proposal, no redesign". Its diff is the candidate.
+                   #     The same dirty-worktree rule applies if that implementer raises.
                    #     Never parse patches out of debate prose. The debate's scoped Config
                    #     sets budget.max_total_time_sec to the remaining worker_budget so the
                    #     inner guard can never outrank the iteration budget.

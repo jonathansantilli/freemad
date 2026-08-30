@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import subprocess
 from pathlib import Path
 
 from freemad.config import load_config
@@ -89,6 +90,18 @@ class DebaterImplementer(SupervisedAgent):
         )
 
 
+class DirtyTimedOutImplementer(SupervisedAgent):
+    """Implement the winning plan directly, then miss the response deadline."""
+
+    def act(self, request):  # type: ignore[no-untyped-def]
+        if "Implement EXACTLY your winning proposal" in request.goal:
+            (Path(request.workspace_root) / "impl.py").write_text(
+                FAST_IMPL, encoding="utf-8"
+            )
+            raise subprocess.TimeoutExpired(["codex", "exec"], timeout=45)
+        return super().act(request)
+
+
 def test_debate_variation_end_to_end_reaches_target(tmp_path, monkeypatch):
     repo = fresh_repo(tmp_path)
     cfg = debate_config(repo, tmp_path)
@@ -118,6 +131,39 @@ def test_debate_variation_end_to_end_reaches_target(tmp_path, monkeypatch):
     record = orch._state_for(final.run_id).records[0]
     assert record.outcome == IterationOutcome.COMMITTED
     assert record.kind.value == "debate"
+
+
+def test_dirty_debate_implementer_timeout_is_judged(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path)
+    cfg = debate_config(repo, tmp_path)
+
+    from freemad.agents.factory import AgentFactory
+
+    agents = {a.id: DirtyTimedOutImplementer(cfg, a, []) for a in cfg.agents}
+    monkeypatch.setattr(AgentFactory, "build_all", lambda self: dict(agents))
+
+    orch = EvolveOrchestrator(cfg)
+    snap = orch.create_run("make total fast via debate")
+    orch.resume(snap.run_id)
+    orch.step(snap.run_id)  # baseline
+    final = orch.step(snap.run_id)
+    events = orch._store.list_events(final.run_id)
+    orch.close()
+
+    produced = [
+        event for event in events if event.kind == EvolveEventKind.VARIATION_PRODUCED
+    ][-1]
+    judged = [
+        event for event in events if event.kind == EvolveEventKind.CANDIDATE_JUDGED
+    ]
+    committed = [
+        event for event in events if event.kind == EvolveEventKind.CANDIDATE_COMMITTED
+    ]
+    assert produced.payload["produced_changes"] is True
+    assert "timed out" in produced.payload["worker_error"]
+    assert judged
+    assert committed
+    assert final.best_sha == committed[-1].payload["sha"]
 
 
 def test_comparison_harness_produces_table(tmp_path):

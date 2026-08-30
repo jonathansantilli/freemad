@@ -33,6 +33,12 @@ and `test_cli.py` — the CLI had no tests at all before.
 | H3 | `answer()` left the counter at the limit | Resets it, so autonomous interventions resume |
 | H4 | Env scrubbing and `judge.network` documented but absent | New `freemad/evolve/sandbox.py`: allowlisted environment for judge stages and worker commands, black-holed proxies when `network: false`, `judge.env_passthrough` as the escape hatch |
 | H5 | A stray worker path killed the run | New `VariationPolicyError` → `WORKER_FAILED`; `ConfigError` stays fatal |
+| H6 | A timed-out worker's dirty diff was discarded before measurement | A dirty worktree now retains the bounded worker error and crosses the unchanged protected judge; only a clean failure is automatically `WORKER_FAILED` |
+
+H6 was reproduced on 2026-08-30 by Apartment Guardian TASK-003C: two Codex workers each
+timed out after 2,700 seconds with localized navigation diffs, but Evolve emitted
+`produced_changes=false` and removed both worktrees without judging them. The regression
+suite covers both an in-process agent failure and the real CLI adapter/subprocess seam.
 
 ### Spec deltas
 

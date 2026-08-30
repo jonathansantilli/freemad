@@ -88,7 +88,9 @@ PREPARE -> VARIATION -> JUDGE -> DECIDE -> SUPERVISOR_CHECK -> STOP_CHECK
 1. **VARIATION** — one agent works directly in a git worktree
    (`variation.kind: single_agent`), or a debate selects a plan whose origin
    agent then implements it (`variation.kind: debate`; never parse patches out
-   of debate prose).
+   of debate prose). If an agent times out or raises after leaving a dirty worktree,
+   Evolve records the error and still sends that diff to the protected judge. A clean
+   worker failure remains `worker_failed`; a dirty failure is measured, never trusted.
 2. **JUDGE** — configured stages run in the worktree; `json_stdout` stages must
    print exactly `{"components": {...}}` for their declared components; parsing
    is fail-closed.
