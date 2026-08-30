@@ -160,7 +160,48 @@ class TestOwnedContainerCleanup:
             f"label={EVOLVE_RUN_LABEL}=run-123",
         ]
         assert calls[1] == ["docker", "rm", "--force", owned_a, owned_b]
+        assert calls[2] == [
+            "docker",
+            "image",
+            "ls",
+            "--all",
+            "--quiet",
+            "--filter",
+            f"label={EVOLVE_RUN_LABEL}=run-123",
+        ]
         assert preexisting not in calls[1]
+
+    def test_cleanup_removes_only_images_returned_by_the_exact_label_filter(
+        self, monkeypatch
+    ):
+        owned_image = "d" * 64
+        preexisting = "e" * 64
+        calls: list[list[str]] = []
+
+        class Completed:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout: str = "") -> None:
+                self.stdout = stdout
+
+        def fake_run(argv, **_):  # type: ignore[no-untyped-def]
+            calls.append(list(argv))
+            if argv[1] == "ps":
+                return Completed()
+            if argv[1:3] == ["image", "ls"]:
+                return Completed(f"{owned_image}\n{owned_image}\n")
+            return Completed()
+
+        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
+        monkeypatch.setattr("freemad.evolve.container.subprocess.run", fake_run)
+
+        result = cleanup_owned_containers("docker", "run-123")
+
+        assert result.removed_image_ids == (owned_image,)
+        assert result.error is None
+        assert calls[-1] == ["docker", "image", "rm", "--force", owned_image]
+        assert preexisting not in calls[-1]
 
     def test_cleanup_fails_closed_on_malformed_runtime_output(self, monkeypatch):
         class Completed:

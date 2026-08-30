@@ -158,6 +158,7 @@ def test_evolve_runtime_owner_is_exported_to_agent_and_prompt(monkeypatch) -> No
 
     assert '"runtime_owner_id": "run-123"' in str(observed["input"])
     assert "com.freemad.evolve.run=run-123" in str(observed["input"])
+    assert "docker build" in str(observed["input"])
     environment = observed["env"]
     assert isinstance(environment, dict)
     assert environment["FREEMAD_EVOLVE_RUN_ID"] == "run-123"

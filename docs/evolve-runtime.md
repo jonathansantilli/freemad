@@ -68,9 +68,10 @@ Evolve-owned Docker resources use the exact label
 `com.freemad.evolve.run=<run_id>`. The same run identifier is exported to worker and
 judge processes as `FREEMAD_EVOLVE_RUN_ID`; `COMPOSE_PROJECT_NAME` is set to
 `freemad-<run_id>`. Cleanup queries Docker by that exact label and removes only the
-returned container IDs after a variation, at controller exit, and on preemptive stop.
-Workers that invoke `docker run` directly are explicitly required to attach the label;
-protected evaluators should use the exported identifier rather than inventing one.
+returned container and image IDs after a variation, at controller exit, and on
+preemptive stop. Workers that invoke `docker run`, `docker create`, or `docker build`
+directly are explicitly required to attach the label; protected evaluators should use
+the exported identifier rather than inventing one.
 
 A runnable proving ground lives in `examples/evolve_toy/` (with a comparison
 harness, `compare_operators.py`, that runs the same toy under both variation

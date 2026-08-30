@@ -12,8 +12,10 @@ def build_task_prompt(request: TaskRequest) -> str:
         ownership = (
             "Runtime ownership:\n"
             "- FREEMAD_EVOLVE_RUN_ID and COMPOSE_PROJECT_NAME are exported.\n"
-            "- Every Docker container you create directly must include exactly "
-            f"--label com.freemad.evolve.run={request.runtime_owner_id}.\n"
+            "- Every Docker container or image you create directly must include "
+            "exactly "
+            f"--label com.freemad.evolve.run={request.runtime_owner_id}; use it with "
+            "docker run, docker create, and docker build.\n"
             "- Do not bypass ownership by invoking Docker through an absolute path.\n\n"
         )
     return (

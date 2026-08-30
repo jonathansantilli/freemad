@@ -47,6 +47,8 @@ class ContainerCleanupResult:
     matched_ids: tuple[str, ...] = ()
     removed_ids: tuple[str, ...] = ()
     error: Optional[str] = None
+    matched_image_ids: tuple[str, ...] = ()
+    removed_image_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -54,6 +56,8 @@ class ContainerCleanupResult:
             "run_id": self.run_id,
             "matched_ids": list(self.matched_ids),
             "removed_ids": list(self.removed_ids),
+            "matched_image_ids": list(self.matched_image_ids),
+            "removed_image_ids": list(self.removed_image_ids),
             "error": self.error,
         }
 
@@ -187,7 +191,7 @@ def kill_container(runtime: str, name: str) -> None:
 
 
 def cleanup_owned_containers(runtime: str, run_id: str) -> ContainerCleanupResult:
-    """Force-remove only containers carrying this exact Evolve run label."""
+    """Force-remove containers and images carrying this exact Evolve run label."""
     if not _RUN_ID.fullmatch(run_id):
         return ContainerCleanupResult(
             runtime=runtime,
@@ -230,12 +234,94 @@ def cleanup_owned_containers(runtime: str, run_id: str) -> ContainerCleanupResul
             matched_ids=matched_ids,
             error=f"invalid container id returned by runtime: {invalid[0]}",
         )
-    if not matched_ids:
-        return ContainerCleanupResult(runtime, run_id)
+    removed_ids: tuple[str, ...] = ()
+    if matched_ids:
+        try:
+            removed = subprocess.run(  # noqa: S603 - fixed runtime operation argv
+                [runtime, "rm", "--force", *matched_ids],
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return ContainerCleanupResult(
+                runtime, run_id, matched_ids=matched_ids, error=str(exc)
+            )
+        if removed.returncode != 0:
+            detail = (
+                removed.stderr or removed.stdout or "container removal failed"
+            ).strip()
+            return ContainerCleanupResult(
+                runtime, run_id, matched_ids=matched_ids, error=detail
+            )
+        removed_ids = matched_ids
 
     try:
-        removed = subprocess.run(  # noqa: S603 - fixed runtime operation argv
-            [runtime, "rm", "--force", *matched_ids],
+        listed_images = subprocess.run(  # noqa: S603 - fixed runtime operation argv
+            [
+                runtime,
+                "image",
+                "ls",
+                "--all",
+                "--quiet",
+                "--filter",
+                f"label={EVOLVE_RUN_LABEL}={run_id}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ContainerCleanupResult(
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+            error=str(exc),
+        )
+    if listed_images.returncode != 0:
+        detail = (
+            listed_images.stderr or listed_images.stdout or "image listing failed"
+        ).strip()
+        return ContainerCleanupResult(
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+            error=detail,
+        )
+
+    unique_image_ids: List[str] = []
+    for line in listed_images.stdout.splitlines():
+        image_id = line.strip()
+        if image_id and image_id not in unique_image_ids:
+            unique_image_ids.append(image_id)
+    matched_image_ids = tuple(unique_image_ids)
+    invalid_image_ids = tuple(
+        value for value in matched_image_ids if not _CONTAINER_ID.fullmatch(value)
+    )
+    if invalid_image_ids:
+        return ContainerCleanupResult(
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+            error=f"invalid image id returned by runtime: {invalid_image_ids[0]}",
+            matched_image_ids=matched_image_ids,
+        )
+    if not matched_image_ids:
+        return ContainerCleanupResult(
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+        )
+
+    try:
+        removed_images = subprocess.run(  # noqa: S603 - fixed runtime operation argv
+            [runtime, "image", "rm", "--force", *matched_image_ids],
             capture_output=True,
             text=True,
             timeout=30.0,
@@ -243,18 +329,32 @@ def cleanup_owned_containers(runtime: str, run_id: str) -> ContainerCleanupResul
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return ContainerCleanupResult(
-            runtime, run_id, matched_ids=matched_ids, error=str(exc)
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+            error=str(exc),
+            matched_image_ids=matched_image_ids,
         )
-    if removed.returncode != 0:
-        detail = (removed.stderr or removed.stdout or "container removal failed").strip()
+    if removed_images.returncode != 0:
+        detail = (
+            removed_images.stderr or removed_images.stdout or "image removal failed"
+        ).strip()
         return ContainerCleanupResult(
-            runtime, run_id, matched_ids=matched_ids, error=detail
+            runtime,
+            run_id,
+            matched_ids=matched_ids,
+            removed_ids=removed_ids,
+            error=detail,
+            matched_image_ids=matched_image_ids,
         )
     return ContainerCleanupResult(
         runtime,
         run_id,
         matched_ids=matched_ids,
-        removed_ids=matched_ids,
+        removed_ids=removed_ids,
+        matched_image_ids=matched_image_ids,
+        removed_image_ids=matched_image_ids,
     )
 
 

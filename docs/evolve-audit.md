@@ -1026,14 +1026,15 @@ controller. A stale or forged PID record is never signaled. `STOPPED`, `FAILED`,
 Docker cleanup has the same ownership discipline. Framework containers and protected
 evaluators receive `com.freemad.evolve.run=<run_id>`, workers and judges receive
 `FREEMAD_EVOLVE_RUN_ID` plus a unique Compose project, and cleanup asks the runtime for
-the exact matching container IDs before removing them. Malformed runtime output fails
-closed; unrelated containers are not selected.
+the exact matching container and image IDs before removing them. Malformed runtime
+output fails closed; unrelated resources are not selected.
 
 Regression evidence:
 
 - a real CLI-started blocking worker and a detached grandchild are both gone after a
   second CLI invokes `evolve stop`;
 - a PID whose command line lacks the recorded token remains untouched;
-- exact-label cleanup removes only the IDs returned by the matching filter;
+- exact-label cleanup removes only the container and image IDs returned by the matching
+  filters;
 - the affected agent, Evolve, and config suites pass, together with Ruff and mypy on all
   changed FREE-MAD source.
