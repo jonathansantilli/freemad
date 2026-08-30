@@ -356,6 +356,29 @@ def test_files_added_inside_a_protected_directory_do_not_survive_restore(
 # --------------------------------------------------------------------------------
 
 
+def test_manual_stop_removes_orphan_iteration_worktrees(toy_repo, tmp_path):
+    """The external stop path owns cleanup after killing the live controller."""
+    cfg = make_config(toy_repo, tmp_path)
+    orch = build_orchestrator(cfg, [])
+    snap = orch.create_run("make total fast")
+    worktree = Lineage(cfg, snap.run_id).create_worktree(1)
+    (worktree / "impl.py").write_text(FAST_IMPL)
+
+    stopped = orch.stop(snap.run_id)
+    registered = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=toy_repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    orch.close()
+
+    assert stopped.status == EvolveRunStatus.STOPPED
+    assert not worktree.exists()
+    assert str(worktree) not in registered
+
+
 def test_crash_between_tag_and_branch_advance_is_recoverable(
     toy_repo, tmp_path, monkeypatch
 ):

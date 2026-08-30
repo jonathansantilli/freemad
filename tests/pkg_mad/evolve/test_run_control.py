@@ -416,6 +416,16 @@ def test_start_registers_a_controller_that_preempts_parallel_agents_end_to_end(
                 assert _wait_for(
                     lambda pid=pid: not process_is_alive(pid), timeout_s=3.0
                 ), f"stop left parallel agent process {pid} alive"
+            run_worktrees = repo / ".freemad" / "evolve" / "worktrees" / owner.run_id
+            registered = subprocess.run(  # noqa: S603,S607 - fixed git inspection
+                ["git", "worktree", "list", "--porcelain"],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            assert not run_worktrees.exists(), "stop left an iteration worktree behind"
+            assert str(run_worktrees) not in registered
         finally:
             if start.poll() is None:
                 for pid in descendant_pids(start.pid):

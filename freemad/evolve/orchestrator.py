@@ -239,6 +239,10 @@ class EvolveOrchestrator:
             terminate_owned_process_tree(owner)
             self._store.release_run_owner(run_id, owner.owner_token)
         self.cleanup_run_resources(run_id)
+        # A live controller normally removes its iteration worktree in `_run_iteration`'s
+        # `finally`. External stop kills that controller first, so it must finish the
+        # teardown itself after releasing any Docker bind mounts.
+        Lineage(self._cfg, run_id).cleanup_orphan_worktrees()
         return stopped
 
     def status(self, run_id: str) -> EvolveRunSnapshot:
