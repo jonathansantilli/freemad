@@ -14,9 +14,7 @@ from typing import Dict, Iterable, Optional, Tuple
 from freemad.evolve.models import EvolveRunOwner
 
 
-def capture_run_owner(
-    run_id: str, pid: int, command_token: str
-) -> EvolveRunOwner:
+def capture_run_owner(run_id: str, pid: int, command_token: str) -> EvolveRunOwner:
     """Create a lease record for a controller whose argv contains ``command_token``."""
     return EvolveRunOwner(
         run_id=run_id,
@@ -81,9 +79,7 @@ def terminate_owned_process_tree(
         process_is_alive(pid) for pid in observed
     ):
         time.sleep(0.02)
-    _signal(
-        tuple(pid for pid in observed if process_is_alive(pid)), signal.SIGKILL
-    )
+    _signal(tuple(pid for pid in observed if process_is_alive(pid)), signal.SIGKILL)
     return True
 
 

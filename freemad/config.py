@@ -381,8 +381,7 @@ def _validate_agents(agents: List[AgentConfig]) -> None:
         if a.type == "openai_codex":
             shared_flags = list(a.cli_flags)
             shared_flags.extend(
-                key if key.startswith("-") else f"--{key}"
-                for key in a.cli_args
+                key if key.startswith("-") else f"--{key}" for key in a.cli_args
             )
             effective_flag_sets = [
                 shared_flags,

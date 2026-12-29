@@ -16,7 +16,10 @@ from freemad.evolve.judge import Judge, target_met
 from freemad.utils.budget import enforce_size
 from freemad.evolve.lineage import Lineage, LineageError
 from freemad.evolve.orchestrator import EvolveOrchestrator
-from freemad.evolve.process_control import capture_run_owner, terminate_owned_process_tree
+from freemad.evolve.process_control import (
+    capture_run_owner,
+    terminate_owned_process_tree,
+)
 from freemad.orchestrator import Orchestrator
 from freemad.task_events import TaskEvent
 from freemad.tasks.orchestrator import TaskOrchestrator

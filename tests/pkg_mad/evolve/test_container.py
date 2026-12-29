@@ -144,7 +144,9 @@ class TestOwnedContainerCleanup:
                 return Completed(f"{owned_a}\n{owned_b}\n")
             return Completed()
 
-        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
+        monkeypatch.setattr(
+            "freemad.evolve.container.shutil.which", lambda _runtime: "/docker"
+        )
         monkeypatch.setattr("freemad.evolve.container.subprocess.run", fake_run)
 
         result = cleanup_owned_containers("docker", "run-123")
@@ -193,7 +195,9 @@ class TestOwnedContainerCleanup:
                 return Completed(f"{owned_image}\n{owned_image}\n")
             return Completed()
 
-        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
+        monkeypatch.setattr(
+            "freemad.evolve.container.shutil.which", lambda _runtime: "/docker"
+        )
         monkeypatch.setattr("freemad.evolve.container.subprocess.run", fake_run)
 
         result = cleanup_owned_containers("docker", "run-123")
@@ -209,9 +213,12 @@ class TestOwnedContainerCleanup:
             stdout = "not-a-container-id\n"
             stderr = ""
 
-        monkeypatch.setattr("freemad.evolve.container.shutil.which", lambda _runtime: "/docker")
         monkeypatch.setattr(
-            "freemad.evolve.container.subprocess.run", lambda *_args, **_kwargs: Completed()
+            "freemad.evolve.container.shutil.which", lambda _runtime: "/docker"
+        )
+        monkeypatch.setattr(
+            "freemad.evolve.container.subprocess.run",
+            lambda *_args, **_kwargs: Completed(),
         )
 
         result = cleanup_owned_containers("docker", "run-123")
