@@ -47,8 +47,11 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.poetry.group.dev.dependencies]
-pre-commit = "^3.8.0"
-black = "^24.10.0"
+# pre-commit is installed on Python >= 3.11 only. Its virtualenv dependency needs
+# filelock, and every filelock release with the 4.3.0 security fixes requires
+# Python >= 3.11; resolving it for 3.10 pins the whole lock to a vulnerable 4.1.0.
+# The package itself still supports 3.10 -- this narrows a dev tool, not the runtime.
+pre-commit = { version = "^3.8.0", python = ">=3.11" }
 ruff = "^0.6.9"
 mypy = "^2.5.0"
 pytest = "^9.2.0"
