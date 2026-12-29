@@ -161,9 +161,7 @@ class CLIAdapter(Agent):
                 mode=mode,
                 cwd=cwd,
             )
-        proc = self._execute_cli_process(
-            cmd, input_text, timeout_s, cwd, environment
-        )
+        proc = self._execute_cli_process(cmd, input_text, timeout_s, cwd, environment)
         elapsed_ms = (time.perf_counter() - t0) * 1000
         stdout = (proc.stdout or "").strip()
         stderr = (proc.stderr or "").strip()
@@ -322,9 +320,7 @@ class CLIAdapter(Agent):
         if request.runtime_owner_id:
             environment = dict(os.environ)
             environment["FREEMAD_EVOLVE_RUN_ID"] = request.runtime_owner_id
-            environment["COMPOSE_PROJECT_NAME"] = (
-                f"freemad-{request.runtime_owner_id}"
-            )
+            environment["COMPOSE_PROJECT_NAME"] = f"freemad-{request.runtime_owner_id}"
         raw, _elapsed_ms, _cached = self._run_cli(
             prompt,
             mode=f"task-{request.stage.value}",

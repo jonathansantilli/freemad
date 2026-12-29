@@ -342,9 +342,7 @@ class TestWorkerCannotKillTheRun:
                 ),
             ),
         )
-        request = build_worker_request(
-            "run", 1, "goal", tmp_path, cfg=cfg
-        )
+        request = build_worker_request("run", 1, "goal", tmp_path, cfg=cfg)
         assert request.allowed_actions == (ActionKind.WRITE_FILE,)
 
 

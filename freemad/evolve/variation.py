@@ -66,9 +66,7 @@ def scope_worker_budget(cfg: Config) -> Config:
     budget = replace(
         cfg.budget,
         max_agent_time_sec=(
-            budget_sec
-            if max_agent_time is None
-            else min(max_agent_time, budget_sec)
+            budget_sec if max_agent_time is None else min(max_agent_time, budget_sec)
         ),
     )
     return replace(cfg, agents=agents, security=security, budget=budget)

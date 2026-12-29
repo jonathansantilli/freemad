@@ -225,8 +225,12 @@ def cleanup_owned_containers(runtime: str, run_id: str) -> ContainerCleanupResul
         detail = (listed.stderr or listed.stdout or "container listing failed").strip()
         return ContainerCleanupResult(runtime, run_id, error=detail)
 
-    matched_ids = tuple(line.strip() for line in listed.stdout.splitlines() if line.strip())
-    invalid = tuple(value for value in matched_ids if not _CONTAINER_ID.fullmatch(value))
+    matched_ids = tuple(
+        line.strip() for line in listed.stdout.splitlines() if line.strip()
+    )
+    invalid = tuple(
+        value for value in matched_ids if not _CONTAINER_ID.fullmatch(value)
+    )
     if invalid:
         return ContainerCleanupResult(
             runtime,

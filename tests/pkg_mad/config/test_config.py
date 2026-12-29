@@ -44,9 +44,7 @@ class TestConfig(unittest.TestCase):
             )
 
     def test_codex_auto_approval_cannot_be_combined_with_explicit_sandbox(self):
-        with self.assertRaisesRegex(
-            ConfigError, "--approve-for-me.*--sandbox"
-        ):
+        with self.assertRaisesRegex(ConfigError, "--approve-for-me.*--sandbox"):
             load_config(
                 overrides={
                     "agents": [

@@ -180,9 +180,7 @@ class EvolveOrchestrator:
             # stopped without ever saying so.
             return self._fatal_stop(run_id, snapshot, f"lineage failure: {exc}")
         except ConfigError as exc:
-            return self._fatal_stop(
-                run_id, snapshot, f"configuration failure: {exc}"
-            )
+            return self._fatal_stop(run_id, snapshot, f"configuration failure: {exc}")
 
     def pause(self, run_id: str) -> EvolveRunSnapshot:
         snapshot = self._require_run(run_id)
@@ -260,9 +258,7 @@ class EvolveOrchestrator:
             self._store.release_run_owner(run_id, existing.owner_token)
         owner = capture_run_owner(run_id, os.getpid(), command_token)
         if not self._store.claim_run_owner(owner):
-            raise ConfigError(
-                f"evolve run {run_id} acquired a controller concurrently"
-            )
+            raise ConfigError(f"evolve run {run_id} acquired a controller concurrently")
         return owner
 
     def release_run_owner(self, owner: EvolveRunOwner) -> bool:
