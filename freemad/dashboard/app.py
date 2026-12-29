@@ -8,6 +8,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -402,7 +403,7 @@ def create_app(cfg: DashboardConfig) -> FastAPI:
         try:
             while True:
                 try:
-                    event = await anyio.to_thread.run_sync(lambda: q.get(timeout=1.0))
+                    event = await anyio.to_thread.run_sync(partial(q.get, timeout=1.0))
                     await ws.send_json({"event": event.to_dict()})
                     if event.kind in (
                         RunEventKind.RUN_COMPLETED,
