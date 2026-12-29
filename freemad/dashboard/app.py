@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import threading
@@ -86,14 +87,38 @@ def _load_json(p: Path) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Failed to read {p.name}: {e}")
 
 
+def _resolve_within(root: Path, relative: str) -> Path | None:
+    """Resolve `relative` under `root`, or return None if the result escapes it.
+
+    Symlinks are followed before the check, so a link inside `root` that points
+    outside is an escape. The separator is appended to the root before the prefix
+    test so `/root-evil` is not mistaken for a child of `/root`.
+
+    Written with `os.path.realpath` and `str.startswith` on purpose: that is the
+    normalise-then-check shape CodeQL's py/path-injection query treats as a
+    sanitizer. The equivalent `Path.resolve()` / `in parents` form is not.
+    """
+    root_real = os.path.normcase(os.path.realpath(root))
+    prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
+    try:
+        candidate = os.path.normcase(
+            os.path.realpath(os.path.join(root_real, relative))
+        )
+    except ValueError:
+        # An embedded NUL byte names no path at all.
+        return None
+    if candidate.startswith(prefix):
+        return Path(candidate)
+    if candidate == root_real:
+        return Path(root_real)
+    return None
+
+
 def _validate_transcript_filename(file: str, transcripts_root: Path) -> Path:
-    if not TRANSCRIPT_FILE_PATTERN.match(file):
+    if not TRANSCRIPT_FILE_PATTERN.fullmatch(file):
         raise HTTPException(status_code=400, detail="invalid transcript filename")
-    candidate = (transcripts_root / file).resolve()
-    if (
-        transcripts_root.resolve() not in candidate.parents
-        and transcripts_root.resolve() != candidate
-    ):
+    candidate = _resolve_within(transcripts_root, file)
+    if candidate is None:
         raise HTTPException(status_code=400, detail="invalid transcript path")
     return candidate
 
@@ -101,14 +126,12 @@ def _validate_transcript_filename(file: str, transcripts_root: Path) -> Path:
 def _validate_config_path(config_path: str | None, allowed_root: Path) -> str | None:
     if config_path is None:
         return None
-    candidate = Path(config_path)
-    if candidate.is_absolute():
+    if not isinstance(config_path, str):
+        raise HTTPException(status_code=400, detail="config_path must be a string")
+    if Path(config_path).is_absolute():
         raise HTTPException(status_code=400, detail="config_path must be relative")
-    normalized = (allowed_root / candidate).resolve()
-    if (
-        allowed_root.resolve() not in normalized.parents
-        and allowed_root.resolve() != normalized
-    ):
+    normalized = _resolve_within(allowed_root, config_path)
+    if normalized is None:
         raise HTTPException(
             status_code=400, detail="config_path must stay within config directory"
         )
@@ -462,9 +485,10 @@ def create_app(cfg: DashboardConfig) -> FastAPI:
         task_override.setdefault("artifacts_dir", str(task_artifacts_dir))
         merged_overrides["task"] = task_override
         try:
-            cfg_obj = load_config(
-                path=config_path if config_path else None, overrides=merged_overrides
+            cfg_path = (
+                _validate_config_path(config_path, Path.cwd()) if config_path else None
             )
+            cfg_obj = load_config(path=cfg_path, overrides=merged_overrides)
         except ConfigError as exc:
             raise HTTPException(status_code=400, detail=f"config error: {exc}") from exc
         task_id = task_live_manager.start_task(
