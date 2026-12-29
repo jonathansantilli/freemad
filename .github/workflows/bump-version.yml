@@ -12,12 +12,15 @@ on:
           - minor  # 0.2.0 → 0.3.0
           - major  # 0.2.0 → 1.0.0
 
+# Read-only by default; a job that needs more declares it itself.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bump-version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version commit and tag
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1

@@ -8,14 +8,17 @@ on:
   schedule:
     - cron: '0 3 * * 6'
 
+# Read-only by default; a job that needs more declares it itself.
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 jobs:
   analyze:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write # upload CodeQL results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
