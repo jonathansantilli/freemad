@@ -7,14 +7,17 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+# Read-only by default; a job that needs more declares it itself.
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 jobs:
   analysis:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write # upload the Scorecard SARIF
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
