@@ -11,7 +11,7 @@ categories:
     labels: ['chore', 'maintenance', 'deps']
   - title: '🛡 Security'
     labels: ['security']
-change-template: '- $TITLE (#$NUMBER) by @$AUTHOR'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE) by @$CHANGE_AUTHOR'
 template: |
   ## What’s Changed
   $CHANGES
