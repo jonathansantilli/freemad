@@ -24,9 +24,6 @@ export function ScoreBars({ agents }: ScoreBarsProps) {
             formatter={(val: any) => [val, "Score"]}
           />
           <Bar dataKey="score" radius={[4, 4, 4, 4]} isAnimationActive={false}>
-            {data.map((entry, index) => (
-              <cell key={`cell-${index}`} fill={entry.fill} />
-            ))}
             <LabelList dataKey="score" position="right" formatter={(v: number) => v.toFixed(2)} fill="#e5e7eb" fontSize={11} />
           </Bar>
         </BarChart>
