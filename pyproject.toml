@@ -52,7 +52,7 @@ build-backend = "poetry.core.masonry.api"
 # Python >= 3.11; resolving it for 3.10 pins the whole lock to a vulnerable 4.1.0.
 # The package itself still supports 3.10 -- this narrows a dev tool, not the runtime.
 pre-commit = { version = "^3.8.0", python = ">=3.11" }
-ruff = "^0.6.9"
+ruff = "^0.17.8"
 mypy = "^2.5.0"
 pytest = "^9.2.0"
 pytest-cov = "^7.1.0"
