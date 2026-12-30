@@ -1,0 +1,5 @@
+# Tools the release job installs to build the sdist and wheel.
+# Regenerate: uv pip compile --generate-hashes --universal --python-version 3.12 \
+#   .github/requirements/release.in -o .github/requirements/release.txt
+build
+poetry-core>=2.0.0,<3.0.0
