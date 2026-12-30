@@ -17,7 +17,17 @@ open in the same browser. Two checks close that gap without tokens:
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Dict, FrozenSet, Iterable, MutableMapping
+import ipaddress
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    MutableMapping,
+)
 from urllib.parse import urlsplit
 
 from freemad.types import StrEnum
@@ -52,8 +62,23 @@ _SAFE_METHODS: FrozenSet[str] = frozenset(m.value for m in SafeMethod)
 
 
 def is_loopback_bind(host: str) -> bool:
-    """True when a `--host` value binds the server to this machine only."""
-    return _hostname(host) in LOOPBACK_HOSTS
+    """True when a `--host` value binds the server to this machine only.
+
+    Covers the usual names and any loopback address, e.g. `127.0.0.2` or the long
+    form of `::1`, so those binds get the Host check too.
+    """
+    name = _hostname(host).rstrip(".")
+    if name in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def loopback_allowed_hosts(host: str) -> List[str]:
+    """Host header names to accept when the server is bound to loopback `host`."""
+    return sorted(LOOPBACK_HOSTS | {_hostname(host).rstrip(".")})
 
 
 def _hostname(netloc: str) -> str:

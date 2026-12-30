@@ -18,7 +18,11 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from freemad.dashboard.app import DashboardConfig, create_app
-from freemad.dashboard.origin_guard import LOOPBACK_HOSTS, is_loopback_bind
+from freemad.dashboard.origin_guard import (
+    LOOPBACK_HOSTS,
+    is_loopback_bind,
+    loopback_allowed_hosts,
+)
 
 EVIL_ORIGIN = "https://evil.example"
 # A config the loader rejects, so a request that gets past the guard never starts a run:
@@ -235,6 +239,9 @@ def test_host_is_unrestricted_unless_configured(tmp_path: Path) -> None:
         ("localhost", True),
         ("::1", True),
         ("[::1]", True),
+        ("127.0.0.2", True),
+        ("0:0:0:0:0:0:0:1", True),
+        ("localhost.", True),
         ("0.0.0.0", False),
         ("::", False),
         ("192.168.1.10", False),
@@ -243,3 +250,20 @@ def test_host_is_unrestricted_unless_configured(tmp_path: Path) -> None:
 )
 def test_is_loopback_bind(bind: str, expected: bool) -> None:
     assert is_loopback_bind(bind) is expected
+
+
+def test_loopback_allowed_hosts_adds_the_bind_address() -> None:
+    assert loopback_allowed_hosts("127.0.0.1") == sorted(LOOPBACK_HOSTS)
+    assert loopback_allowed_hosts("127.0.0.2") == sorted(LOOPBACK_HOSTS | {"127.0.0.2"})
+
+
+def test_other_loopback_bind_accepts_its_own_address_and_refuses_rebinding(
+    tmp_path: Path,
+) -> None:
+    hosts = loopback_allowed_hosts("127.0.0.2")
+    own = _client(tmp_path, base_url="http://127.0.0.2:8000", allowed_hosts=hosts)
+    assert own.get("/api/runs").status_code != 403
+    rebound = _client(
+        tmp_path, base_url="http://evil.example:8000", allowed_hosts=hosts
+    )
+    assert rebound.get("/api/runs").status_code == 403
