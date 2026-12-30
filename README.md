@@ -597,8 +597,11 @@ Then open `http://127.0.0.1:8001`.
 - `--evolve-store`: Path to the evolve SQLite store
 - `--host`: Server host address (default: `127.0.0.1`)
 - `--port`: Server port (default: `8000`)
+- `--allowed-host`: extra host name the dashboard answers to (repeatable); `*` turns the Host check off
 
-**Who can call it:** the API can start agents and choose their commands, so it answers only its own pages. A write or WebSocket connection from another website's page is refused with `403`, and while bound to loopback (the default) the server answers only to `127.0.0.1`, `localhost` and `::1`. Scripts and `curl` work as before. Binding `--host` to a network address makes the dashboard reachable by anyone on that network; it has no login.
+**Who can call it:** the API can start agents and choose their commands, so it answers only its own pages. A write or WebSocket connection from another website's page is refused with `403`, and while bound to loopback (the default) the server answers only to `127.0.0.1`, `localhost` and `::1`. Scripts and `curl` work as before. Binding `--host` to a network address makes the dashboard reachable by anyone on that network; it has no login. On such a bind it answers to any IP address, to loopback names and to this machine's own hostname; to reach it under another name (a DNS alias, a reverse proxy), pass `--allowed-host NAME`.
+
+That check is about who may call the API, not what a caller may do: a request's `overrides` and a task's `workspace_root` can point stores, artifacts, logs and the working directory anywhere the server's user can write. Confined to the working directory are `config_path`, transcript file names, `output.transcript_dir` and `cache.dir`; nothing else is.
 
 ### What it serves
 
