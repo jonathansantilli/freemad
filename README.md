@@ -25,8 +25,8 @@ FREE-MAD ships three runtimes. This is what is on `main` today.
 | Runtime | Status | Documentation |
 |---|---|---|
 | `debate` | Released (v2.0.0). The paper's algorithm: a generation round, critique rounds with anti-conformity prompting, trajectory scoring, deterministic selection. | this README |
-| `autonomous` | First milestone. Persisted, resumable `plan` and `code` tasks; every stage has a proposer and an independent reviewer, with an arbiter on disagreement; pauses for human answers and approvals; dashboard task pages with live event streaming. | [`docs/autonomous-mode.md`](docs/autonomous-mode.md) |
-| `evolve` | New on `main`, not yet in a tagged release. Goal-directed optimisation over generations: agents propose (alone or by debate), a deterministic judge admits or rejects every candidate, git keeps the lineage, a supervisor detects stalls and loops and redirects through debate, and a human is escalated to only as a last resort. | [`docs/evolve-runtime.md`](docs/evolve-runtime.md) |
+| `autonomous` | Experimental, first milestone, first released in v2.1.0. Persisted, resumable `plan` and `code` tasks; every stage has a proposer and an independent reviewer, with an arbiter on disagreement; pauses for human answers and approvals; dashboard task pages with live event streaming. | [`docs/autonomous-mode.md`](docs/autonomous-mode.md) |
+| `evolve` | Experimental, first released in v2.1.0. Goal-directed optimisation over generations: agents propose (alone or by debate), a deterministic judge admits or rejects every candidate, git keeps the lineage, a supervisor detects stalls and loops and redirects through debate, and a human is escalated to only as a last resort. | [`docs/evolve-runtime.md`](docs/evolve-runtime.md) |
 
 Known limits of the autonomous first milestone: only `plan` and `code` workflows; no autonomous publish actions (push, merge, release); live task streams tail persisted events rather than using a dedicated pub/sub layer.
 
@@ -40,7 +40,7 @@ The evolve runtime has been audited and exercised end to end against real agents
 - [`docs/autonomous-mode.md`](docs/autonomous-mode.md): the shipped autonomous runtime, its stage model, roles, persistence and current limits
 - [`docs/autonomous-debate-first-implementation-plan.md`](docs/autonomous-debate-first-implementation-plan.md): a proposed redesign in which every decision-producing stage runs the FREE-MAD debate kernel. **A proposal, not implemented** — the shipped autonomous runtime is the proposer/checker one
 - [`PRD.md`](PRD.md): the original design document (November 2025)
-- [`AGENTS.md`](AGENTS.md): code conventions; [`CHANGELOG.md`](CHANGELOG.md): what changed since v2.0.0
+- [`AGENTS.md`](AGENTS.md): code conventions; [`CHANGELOG.md`](CHANGELOG.md): what changed in each release
 
 ## What is Free-MAD?
 
@@ -137,7 +137,7 @@ This section covers all three runtimes. The commands that need no credentials we
 ```bash
 # With Poetry (recommended)
 poetry install
-poetry run freemad --version     # prints the installed package version, e.g. 2.0.0
+poetry run freemad --version     # prints the installed package version, e.g. 2.1.0
 
 # With pip
 pip install -e .
