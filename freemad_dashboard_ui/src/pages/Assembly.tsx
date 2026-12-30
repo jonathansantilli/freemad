@@ -319,7 +319,7 @@ export function Assembly() {
       return next;
     });
 
-    const msg =
+    const msg: Message | null =
       ev.kind === "run_started"
         ? {
             id: `${ev.ts_ms ?? Date.now()}-prep`,
@@ -464,6 +464,9 @@ export function Assembly() {
           >;
         }>;
         winning_agents?: string[];
+        selection_explanation?: { chain?: Array<Record<string, unknown>> };
+        validation?: Record<string, unknown>;
+        scores?: Record<string, number>;
       };
       setFinalSolution(detail.final_solution ?? null);
       const winning = detail.winning_agents ?? [];

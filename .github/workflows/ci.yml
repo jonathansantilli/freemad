@@ -92,6 +92,8 @@ jobs:
           cache-dependency-path: freemad_dashboard_ui/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Type-check
+        run: npm run typecheck
       - name: Run UI tests
         run: npm test
       - name: Build the bundle
