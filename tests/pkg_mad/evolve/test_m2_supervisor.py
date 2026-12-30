@@ -380,9 +380,9 @@ class TestStopReasons:
             Path("freemad/evolve/orchestrator.py").read_text(),
             Path("freemad/cli.py").read_text(),
         ]
-        assert not any(
-            "EvolveStopReason.BUDGET" in text for text in sources
-        ), "BUDGET now has a trigger; exercise it end to end instead of asserting the mapping"
+        assert not any("EvolveStopReason.BUDGET" in text for text in sources), (
+            "BUDGET now has a trigger; exercise it end to end instead of asserting the mapping"
+        )
 
     def test_target_reached_is_completed(self) -> None:
         pytest.skip(
@@ -518,7 +518,7 @@ class TestSigkillResume:
             EvolveRunStatus.WAITING_FOR_HUMAN,
         }
         iterations = sorted(r.iteration for r in records_after)
-        assert iterations == list(
-            range(min(iterations), max(iterations) + 1)
-        ), "no iteration gap may remain after resume"
+        assert iterations == list(range(min(iterations), max(iterations) + 1)), (
+            "no iteration gap may remain after resume"
+        )
         assert max(iterations) <= len(records_before) + 1 + 6

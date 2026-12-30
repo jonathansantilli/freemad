@@ -79,15 +79,15 @@ def test_ten_unattended_iterations_alternating_clean_and_broken(toy_repo, tmp_pa
     orch.close()
 
     assert final.stop_reason == EvolveStopReason.MAX_ITERATIONS.value
-    assert (
-        kinds.count(EvolveEventKind.ITERATION_STARTED) == 10
-    ), "10 unattended iterations"
-    assert (
-        EvolveEventKind.CANDIDATE_COMMITTED in kinds
-    ), "the clean edits must be admitted"
-    assert (
-        IterationOutcome.REJECTED_GATE.value in outcomes
-    ), "the broken edits must be rejected"
+    assert kinds.count(EvolveEventKind.ITERATION_STARTED) == 10, (
+        "10 unattended iterations"
+    )
+    assert EvolveEventKind.CANDIDATE_COMMITTED in kinds, (
+        "the clean edits must be admitted"
+    )
+    assert IterationOutcome.REJECTED_GATE.value in outcomes, (
+        "the broken edits must be rejected"
+    )
     # A rejected signature has to surface in the next iteration's context document.
     assert "GRAVEYARD" in context_after
     assert "(empty" not in context_after.split("GRAVEYARD")[1][:200]
@@ -225,9 +225,9 @@ class TestEveryStopReasonReachesItsTrigger:
             for p in sources
             if "EvolveStopReason.BUDGET" in p.read_text() and p.name != "types.py"
         ]
-        assert (
-            not emitters
-        ), f"BUDGET now has a trigger in {emitters}; exercise it for real"
+        assert not emitters, (
+            f"BUDGET now has a trigger in {emitters}; exercise it for real"
+        )
 
 
 # --------------------------------------------------------------------------------
@@ -381,9 +381,9 @@ def test_real_sigkill_mid_judge_resumes(tmp_path):
         assert final.stop_reason is not None
         iterations = sorted(r.iteration for r in orch._rebuild_records(run_id))
         if iterations:
-            assert iterations == list(
-                range(min(iterations), max(iterations) + 1)
-            ), "no iteration gap may remain after resume"
+            assert iterations == list(range(min(iterations), max(iterations) + 1)), (
+                "no iteration gap may remain after resume"
+            )
     finally:
         orch.close()
 

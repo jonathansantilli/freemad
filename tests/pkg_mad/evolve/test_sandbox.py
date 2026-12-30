@@ -168,9 +168,9 @@ class TestStageCommandSplitting:
         verdict = Judge(cfg).judge_worktree(tmp_path)
 
         assert verdict.score is not None
-        assert (
-            verdict.score.get("seen") == 2.0
-        ), "-k and 'not slow', not three arguments"
+        assert verdict.score.get("seen") == 2.0, (
+            "-k and 'not slow', not three arguments"
+        )
 
 
 class TestWorkerCommandsAreScrubbed:

@@ -141,9 +141,9 @@ class TestProtectedPathCannotEscapeTheWorktree:
         rejected = [e for e in events if e.kind == EvolveEventKind.CANDIDATE_REJECTED]
         orch.close()
 
-        assert (
-            final.status == EvolveRunStatus.RUNNING
-        ), "the run must survive the attempt"
+        assert final.status == EvolveRunStatus.RUNNING, (
+            "the run must survive the attempt"
+        )
         assert rejected[-1].payload["failure_signature"] == "protected path tampering"
 
 
@@ -337,9 +337,9 @@ class TestReportOnARealTrajectory:
             )
             if e.kind == EvolveEventKind.CANDIDATE_COMMITTED
         ]
-        assert (
-            committed
-        ), "the fixture must actually commit something to be worth rendering"
+        assert committed, (
+            "the fixture must actually commit something to be worth rendering"
+        )
 
         # two independent stores, as `evolve report` would open on a later invocation
         first = render_report(

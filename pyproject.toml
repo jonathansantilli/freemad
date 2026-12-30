@@ -51,8 +51,8 @@ build-backend = "poetry.core.masonry.api"
 # filelock, and every filelock release with the 4.3.0 security fixes requires
 # Python >= 3.11; resolving it for 3.10 pins the whole lock to a vulnerable 4.1.0.
 # The package itself still supports 3.10 -- this narrows a dev tool, not the runtime.
-pre-commit = { version = "^3.8.0", python = ">=3.11" }
-ruff = "^0.6.9"
+pre-commit = { version = "^4.7.0", python = ">=3.11" }
+ruff = "^0.17.8"
 mypy = "^2.5.0"
 pytest = "^9.2.0"
 pytest-cov = "^7.1.0"
@@ -83,3 +83,15 @@ include = [
   # Ship example configs in sdist for docs
   { path = "examples", format = "sdist" }
 ]
+
+[tool.ruff.lint]
+# The rule set this code base was written against: ruff's defaults up to 0.6. Later
+# releases enable many more rules by default (933 findings here on 0.17), so the set is
+# spelled out to keep an upgrade of the tool from being a rewrite of the code. Widen it
+# on purpose, one rule family at a time.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.format]
+# Newer ruff also formats Python code blocks inside Markdown. The design documents
+# (PRD.md, evolve.md) are specifications, not source: a formatter should not rewrite them.
+exclude = ["*.md"]

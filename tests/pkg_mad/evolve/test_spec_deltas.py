@@ -213,9 +213,9 @@ def test_baseline_tags_the_seed_as_v0(toy_repo, tmp_path):
 
     lineage = Lineage(cfg, snap.run_id)
     tag = lineage.tag_name(0)
-    assert lineage.resolve_ref(tag) == lineage.resolve_ref(
-        "HEAD"
-    ), "v0 must point at the unmodified seed"
+    assert lineage.resolve_ref(tag) == lineage.resolve_ref("HEAD"), (
+        "v0 must point at the unmodified seed"
+    )
 
 
 # --------------------------------------------------------------------------------
@@ -273,13 +273,13 @@ class TestKnowledgePaths:
             "x = 1\n" * 20000
         )  # over the per-file cap
         req = build_worker_requirement("goal", "# GOAL", (), ("pkg",), root=tmp_path)
-        assert (
-            "def hot():" in req
-        ), "the source must be in the prompt, not just its name"
+        assert "def hot():" in req, (
+            "the source must be in the prompt, not just its name"
+        )
         assert "--- pkg/hot.py ---" in req
-        assert (
-            "TRUNCATED" in req
-        ), "the oversized file must be capped, not dropped or inlined whole"
+        assert "TRUNCATED" in req, (
+            "the oversized file must be capped, not dropped or inlined whole"
+        )
         assert "untrusted" in req
 
     def test_names_only_without_a_root(self):

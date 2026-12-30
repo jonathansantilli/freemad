@@ -251,7 +251,10 @@ task:
 
     def test_relative_transcript_dir_is_created_under_the_working_directory(self):
         """Where cli.py writes it — not beside the config file (a phantom dir, until now)."""
-        with tempfile.TemporaryDirectory() as cfg_dir, tempfile.TemporaryDirectory() as work:
+        with (
+            tempfile.TemporaryDirectory() as cfg_dir,
+            tempfile.TemporaryDirectory() as work,
+        ):
             cfg_path = Path(cfg_dir) / "cfg.json"
             cfg_path.write_text(
                 json.dumps(
@@ -269,7 +272,10 @@ task:
             self.assertFalse((Path(cfg_dir) / "t_out").exists())
 
     def test_absolute_transcript_dir_outside_the_working_directory_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as outside,
+        ):
             cfg_path = Path(tmp) / "cfg.json"
             data = {
                 "output": {
