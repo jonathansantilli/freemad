@@ -24,7 +24,11 @@ import anyio
 
 from freemad.config import load_config, ConfigError
 from freemad.dashboard.live_manager import LiveRunManager
-from freemad.dashboard.origin_guard import LOOPBACK_HOSTS, OriginGuard, is_loopback_bind
+from freemad.dashboard.origin_guard import (
+    OriginGuard,
+    is_loopback_bind,
+    loopback_allowed_hosts,
+)
 from freemad.dashboard.task_live_manager import TaskLiveManager
 from freemad.dashboard.task_state import apply_task_event, initial_task_snapshot
 from freemad.tasks.store import TaskStore
@@ -881,7 +885,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         evolve_store_path=Path(args.evolve_store),
         # Bound to this machine only: answer to loopback names and nothing else. A wider
         # bind is the operator's choice to be reachable by other names, so no list there.
-        allowed_hosts=sorted(LOOPBACK_HOSTS) if is_loopback_bind(args.host) else None,
+        allowed_hosts=loopback_allowed_hosts(args.host)
+        if is_loopback_bind(args.host)
+        else None,
     )
     app = create_app(cfg)
 
