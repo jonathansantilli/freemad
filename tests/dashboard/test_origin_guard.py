@@ -20,6 +20,9 @@ from starlette.websockets import WebSocketDisconnect
 from freemad.dashboard.app import DashboardConfig, create_app
 from freemad.dashboard.origin_guard import (
     LOOPBACK_HOSTS,
+    HostPolicy,
+    host_policy_for_bind,
+    machine_host_names,
     is_loopback_bind,
     loopback_allowed_hosts,
 )
@@ -35,6 +38,7 @@ def _client(
     *,
     base_url: str = "http://testserver",
     allowed_hosts: List[str] | None = None,
+    allow_ip_hosts: bool = False,
     enable_cors: bool = False,
     cors_origins: List[str] | None = None,
 ) -> TestClient:
@@ -45,6 +49,7 @@ def _client(
         evolve_store_path=tmp_path / "evolve.db",
         override_path=tmp_path / "override.yaml",
         allowed_hosts=allowed_hosts,
+        allow_ip_hosts=allow_ip_hosts,
         enable_cors=enable_cors,
         cors_origins=cors_origins,
     )
@@ -267,3 +272,94 @@ def test_other_loopback_bind_accepts_its_own_address_and_refuses_rebinding(
         tmp_path, base_url="http://evil.example:8000", allowed_hosts=hosts
     )
     assert rebound.get("/api/runs").status_code == 403
+
+
+def _network_client(
+    tmp_path: Path, base_url: str, extra: List[str] | None = None
+) -> TestClient:
+    policy = host_policy_for_bind("0.0.0.0", extra or [])
+    assert policy.allowed_hosts is not None
+    return _client(
+        tmp_path,
+        base_url=base_url,
+        allowed_hosts=list(policy.allowed_hosts),
+        allow_ip_hosts=policy.allow_ip_hosts,
+    )
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://192.168.1.10:8000",
+        "http://10.0.0.5",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ],
+)
+def test_network_bind_answers_to_addresses_and_loopback_names(
+    tmp_path: Path, base_url: str
+) -> None:
+    assert _network_client(tmp_path, base_url).get("/api/runs").status_code == 200
+
+
+def test_network_bind_answers_to_an_ipv6_address(tmp_path: Path) -> None:
+    client = _network_client(tmp_path, "http://192.168.1.10:8000")
+    resp = client.get("/api/runs", headers={"Host": "[fe80::1]:8000"})
+    assert resp.status_code == 200
+
+
+def test_network_bind_answers_to_the_machine_name(tmp_path: Path) -> None:
+    for name in machine_host_names():
+        client = _network_client(tmp_path, f"http://{name}:8000")
+        assert client.get("/api/runs").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://evil.example:8000",
+        "http://192.168.1.10.evil.example",
+        "http://1e100.net",
+    ],
+)
+def test_network_bind_refuses_a_rebound_name(tmp_path: Path, base_url: str) -> None:
+    client = _network_client(tmp_path, base_url)
+    assert client.get("/api/runs").status_code == 403
+    origin = base_url
+    resp = _post_live_run(client, {"Origin": origin, "Content-Type": "text/plain"})
+    assert resp.status_code == 403
+
+
+def test_allowed_host_flag_adds_a_name(tmp_path: Path) -> None:
+    client = _network_client(
+        tmp_path, "http://dash.internal:8000", extra=["dash.internal"]
+    )
+    assert client.get("/api/runs").status_code == 200
+    other = _network_client(tmp_path, "http://other.internal", extra=["dash.internal"])
+    assert other.get("/api/runs").status_code == 403
+
+
+def test_host_policy_for_bind() -> None:
+    assert host_policy_for_bind("127.0.0.1") == HostPolicy(
+        allowed_hosts=tuple(sorted(LOOPBACK_HOSTS))
+    )
+    wide = host_policy_for_bind("0.0.0.0")
+    assert wide.allow_ip_hosts is True
+    assert wide.allowed_hosts is not None
+    assert LOOPBACK_HOSTS <= set(wide.allowed_hosts)
+    assert "proxy.internal" in (
+        host_policy_for_bind("127.0.0.1", ["Proxy.Internal"]).allowed_hosts or ()
+    )
+    assert host_policy_for_bind("0.0.0.0", ["*"]) == HostPolicy(allowed_hosts=None)
+    assert host_policy_for_bind("127.0.0.1", ["*"]) == HostPolicy(allowed_hosts=None)
+
+
+def test_loopback_bind_does_not_accept_arbitrary_addresses(tmp_path: Path) -> None:
+    policy = host_policy_for_bind("127.0.0.1")
+    client = _client(
+        tmp_path,
+        base_url="http://192.168.1.10:8000",
+        allowed_hosts=list(policy.allowed_hosts or ()),
+        allow_ip_hosts=policy.allow_ip_hosts,
+    )
+    assert client.get("/api/runs").status_code == 403

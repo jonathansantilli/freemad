@@ -12,12 +12,16 @@ open in the same browser. Two checks close that gap without tokens:
   (curl, scripts) are not browsers being steered by a third party and pass through.
 - Host: when the server is bound to loopback, the `Host` header must name loopback.
   This is what stops DNS rebinding, where a hostile domain is pointed at 127.0.0.1 so
-  that its pages become "same origin" with the dashboard.
+  that its pages become "same origin" with the dashboard. On a wider bind the header
+  must be an IP address, a loopback name, this machine's name, or a name the operator
+  listed: rebinding needs a domain name the attacker controls, and none of those is.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import socket
+from dataclasses import dataclass
 from typing import (
     Any,
     Awaitable,
@@ -27,6 +31,8 @@ from typing import (
     Iterable,
     List,
     MutableMapping,
+    Sequence,
+    Tuple,
 )
 from urllib.parse import urlsplit
 
@@ -40,6 +46,8 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 LOOPBACK_HOSTS: FrozenSet[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 WEBSOCKET_POLICY_VIOLATION = 1008
+ANY_HOST = "*"
+MDNS_SUFFIX = ".local"
 
 
 class ScopeType(StrEnum):
@@ -81,6 +89,51 @@ def loopback_allowed_hosts(host: str) -> List[str]:
     return sorted(LOOPBACK_HOSTS | {_hostname(host).rstrip(".")})
 
 
+def _is_ip_literal(name: str) -> bool:
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def machine_host_names() -> FrozenSet[str]:
+    """Names this machine is normally reached by: its hostname, short and mDNS forms."""
+    name = socket.gethostname().strip().lower().rstrip(".")
+    if not name:
+        return frozenset()
+    short = name.split(".", 1)[0]
+    return frozenset({name, short, short + MDNS_SUFFIX})
+
+
+@dataclass(frozen=True)
+class HostPolicy:
+    """Which `Host` header values the dashboard answers to.
+
+    `allowed_hosts=None` means no Host check at all.
+    """
+
+    allowed_hosts: Tuple[str, ...] | None
+    allow_ip_hosts: bool = False
+
+
+def host_policy_for_bind(host: str, extra_hosts: Sequence[str] = ()) -> HostPolicy:
+    """Host policy for a `--host` bind plus the operator's `--allowed-host` values.
+
+    Loopback bind: loopback names only. Wider bind: any IP address, loopback names and
+    this machine's own names. `extra_hosts` adds names; `*` among them turns the check off.
+    """
+    extra = {_hostname(h).rstrip(".") for h in extra_hosts if h.strip()}
+    if ANY_HOST in extra:
+        return HostPolicy(allowed_hosts=None)
+    if is_loopback_bind(host):
+        return HostPolicy(
+            allowed_hosts=tuple(sorted(set(loopback_allowed_hosts(host)) | extra))
+        )
+    names = LOOPBACK_HOSTS | machine_host_names() | extra
+    return HostPolicy(allowed_hosts=tuple(sorted(names)), allow_ip_hosts=True)
+
+
 def _hostname(netloc: str) -> str:
     """Host part of a `Host` header or bind address, lowercased, without the port."""
     value = netloc.strip().lower()
@@ -103,6 +156,7 @@ class OriginGuard:
         app: ASGIApp,
         *,
         allowed_hosts: Iterable[str] | None = None,
+        allow_ip_hosts: bool = False,
         allowed_origins: Iterable[str] | None = None,
         allow_any_origin: bool = False,
     ) -> None:
@@ -112,6 +166,7 @@ class OriginGuard:
             if allowed_hosts is not None
             else None
         )
+        self.allow_ip_hosts = allow_ip_hosts
         self.allowed_origins: FrozenSet[str] = frozenset(
             _normalize_origin(o) for o in (allowed_origins or [])
         )
@@ -150,7 +205,7 @@ class OriginGuard:
             if name in ("host", "origin") and name not in headers:
                 headers[name] = raw_value.decode("latin-1")
         host = headers.get("host", "")
-        if self.allowed_hosts is not None and _hostname(host) not in self.allowed_hosts:
+        if not self._host_allowed(host):
             return GuardRejection.HOST
         origin = headers.get("origin")
         if origin is None:
@@ -169,3 +224,11 @@ class OriginGuard:
         if origin_netloc and host and origin_netloc == host.strip().lower():
             return None
         return GuardRejection.ORIGIN
+
+    def _host_allowed(self, host: str) -> bool:
+        if self.allowed_hosts is None:
+            return True
+        name = _hostname(host)
+        if name in self.allowed_hosts:
+            return True
+        return self.allow_ip_hosts and _is_ip_literal(name)

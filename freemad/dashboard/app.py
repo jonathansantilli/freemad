@@ -24,11 +24,7 @@ import anyio
 
 from freemad.config import load_config, ConfigError
 from freemad.dashboard.live_manager import LiveRunManager
-from freemad.dashboard.origin_guard import (
-    OriginGuard,
-    is_loopback_bind,
-    loopback_allowed_hosts,
-)
+from freemad.dashboard.origin_guard import OriginGuard, host_policy_for_bind
 from freemad.dashboard.task_live_manager import TaskLiveManager
 from freemad.dashboard.task_state import apply_task_event, initial_task_snapshot
 from freemad.tasks.store import TaskStore
@@ -59,6 +55,7 @@ class DashboardConfig:
     # Host header names the server answers to; None accepts any. `main` sets this to
     # the loopback names when bound to loopback, which is what defeats DNS rebinding.
     allowed_hosts: List[str] | None = None
+    allow_ip_hosts: bool = False
 
 
 DEFAULT_OVERRIDE_PATH = Path("config_examples/user_override.yaml")
@@ -230,6 +227,7 @@ def create_app(cfg: DashboardConfig) -> FastAPI:
     app.add_middleware(
         OriginGuard,
         allowed_hosts=cfg.allowed_hosts,
+        allow_ip_hosts=cfg.allow_ip_hosts,
         allowed_origins=cors_origins if cfg.enable_cors else None,
         allow_any_origin=cfg.enable_cors and (not cors_origins or "*" in cors_origins),
     )
@@ -878,16 +876,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", default=8000, type=int)
+    ap.add_argument(
+        "--allowed-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "Extra host name the dashboard answers to (repeatable), e.g. the name of a "
+            "reverse proxy. '*' turns the Host check off."
+        ),
+    )
     args = ap.parse_args(argv)
+    host_policy = host_policy_for_bind(args.host, args.allowed_host)
 
     cfg = DashboardConfig(
         transcripts_dir=args.dir,
         evolve_store_path=Path(args.evolve_store),
-        # Bound to this machine only: answer to loopback names and nothing else. A wider
-        # bind is the operator's choice to be reachable by other names, so no list there.
-        allowed_hosts=loopback_allowed_hosts(args.host)
-        if is_loopback_bind(args.host)
+        # Loopback bind: loopback names only. Wider bind: IP addresses and this machine's
+        # own names. Either way a rebound attacker domain is not on the list.
+        allowed_hosts=list(host_policy.allowed_hosts)
+        if host_policy.allowed_hosts is not None
         else None,
+        allow_ip_hosts=host_policy.allow_ip_hosts,
     )
     app = create_app(cfg)
 
