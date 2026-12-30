@@ -596,7 +596,9 @@ Then open `http://127.0.0.1:8001`.
 - `--dir`: Directory containing JSON transcripts (default: `transcripts`)
 - `--evolve-store`: Path to the evolve SQLite store
 - `--host`: Server host address (default: `127.0.0.1`)
-- `--port`: Server port (default: `8001`)
+- `--port`: Server port (default: `8000`)
+
+**Who can call it:** the API can start agents and choose their commands, so it answers only its own pages. A write or WebSocket connection from another website's page is refused with `403`, and while bound to loopback (the default) the server answers only to `127.0.0.1`, `localhost` and `::1`. Scripts and `curl` work as before. Binding `--host` to a network address makes the dashboard reachable by anyone on that network; it has no login.
 
 ### What it serves
 
