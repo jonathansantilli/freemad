@@ -59,7 +59,7 @@ def build_critique_prompt(
     """
     peers = list(peer_solutions)
     peer_blob = (
-        "\n\n".join(f"Peer #{i+1}:\n{p}" for i, p in enumerate(peers))
+        "\n\n".join(f"Peer #{i + 1}:\n{p}" for i, p in enumerate(peers))
         if peers
         else "(no peers)"
     )

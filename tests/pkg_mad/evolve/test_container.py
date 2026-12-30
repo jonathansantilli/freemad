@@ -359,9 +359,9 @@ class TestRealContainerIsolation:
         verdict = self._judge(probe_repo, tmp_path, containerised=True)
         assert verdict.failed_stage is None, verdict.failure_detail
         score = verdict.score.to_dict()
-        assert (
-            score["home_has_claude"] == 0.0
-        ), "the agent CLI's on-disk session must not be reachable from a judge stage"
+        assert score["home_has_claude"] == 0.0, (
+            "the agent CLI's on-disk session must not be reachable from a judge stage"
+        )
         assert score["sees_host_root"] == 0.0, "the host filesystem must not be mounted"
 
     @pytest.mark.skipif(
@@ -399,9 +399,9 @@ class TestRealContainerIsolation:
 
         made = probe_repo / "made_inside.txt"
         assert made.exists() and made.read_text() == "hello"
-        assert (
-            made.stat().st_uid == os.getuid()
-        ), "a root-owned file would break git on the host"
+        assert made.stat().st_uid == os.getuid(), (
+            "a root-owned file would break git on the host"
+        )
         subprocess.run(
             ["git", "add", "-A"], cwd=str(probe_repo), check=True, capture_output=True
         )

@@ -146,9 +146,9 @@ def test_failing_late_stage_rejects_even_when_the_gate_passes(toy_repo, tmp_path
     orch.close()
 
     assert verdict["failed_stage"] == "tests"
-    assert (
-        verdict["gate_passed"] is True
-    ), "the gate really does pass on the partial vector"
+    assert verdict["gate_passed"] is True, (
+        "the gate really does pass on the partial vector"
+    )
     assert rejected, "a candidate whose judge stage failed must never be admitted"
     assert rejected[-1].payload["outcome"] == IterationOutcome.REJECTED_GATE.value
 
@@ -343,9 +343,9 @@ def test_files_added_inside_a_protected_directory_do_not_survive_restore(
         # Independently computed, not a second call to the thing under test.
         import hashlib
 
-        assert (
-            hashes["bench.py"] == hashlib.sha256(BENCH_FILE.encode()).hexdigest()
-        ), "the stamped hash must be the seed's own content hash"
+        assert hashes["bench.py"] == hashlib.sha256(BENCH_FILE.encode()).hexdigest(), (
+            "the stamped hash must be the seed's own content hash"
+        )
     finally:
         lineage.remove_worktree(1)
         lineage.delete_run_branch()
@@ -407,9 +407,9 @@ def test_crash_between_tag_and_branch_advance_is_recoverable(
     committed = _events(orch, snap.run_id, EvolveEventKind.CANDIDATE_COMMITTED)
     orch.close()
 
-    assert (
-        committed
-    ), "the redone iteration must be admitted, not wedged on the orphan tag"
+    assert committed, (
+        "the redone iteration must be admitted, not wedged on the orphan tag"
+    )
     assert final.best_sha == committed[-1].payload["sha"]
 
 
@@ -447,9 +447,9 @@ def test_addition_only_edit_counts_as_a_change(toy_repo, tmp_path):
     orch.close()
 
     assert produced["produced_changes"] is True
-    assert (
-        "memo.py" in produced["diff_stat"]
-    ), "the stat must show what would be committed"
+    assert "memo.py" in produced["diff_stat"], (
+        "the stat must show what would be committed"
+    )
 
 
 # --------------------------------------------------------------------------------
@@ -575,9 +575,9 @@ def test_escaping_write_path_fails_the_iteration_not_the_run(toy_repo, tmp_path)
     rejected = _events(orch, snap.run_id, EvolveEventKind.CANDIDATE_REJECTED)
     orch.close()
 
-    assert (
-        final.status == EvolveRunStatus.RUNNING
-    ), "the run survives a misbehaving worker"
+    assert final.status == EvolveRunStatus.RUNNING, (
+        "the run survives a misbehaving worker"
+    )
     assert rejected[-1].payload["outcome"] == IterationOutcome.WORKER_FAILED.value
     assert "escapes worktree" in rejected[-1].payload["detail"]
     # `../../escaped.py` resolves relative to the worktree, which lives at

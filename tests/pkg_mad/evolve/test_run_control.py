@@ -161,9 +161,9 @@ def test_cli_stop_refuses_to_signal_a_process_without_the_recorded_token(
         store.close()
 
         assert _evolve_main(["stop", run_id, "--config", str(config_path)]) == 0
-        assert (
-            process.poll() is None
-        ), "stop signaled a process it could not authenticate"
+        assert process.poll() is None, (
+            "stop signaled a process it could not authenticate"
+        )
     finally:
         if process.poll() is None:
             process.kill()
@@ -379,13 +379,13 @@ def test_start_registers_a_controller_that_preempts_parallel_agents_end_to_end(
                     # The SQLite file becomes visible just before schema creation commits.
                     return None
 
-            assert _wait_for(
-                lambda: live_owner() is not None, timeout_s=30.0
-            ), stderr_path.read_text(encoding="utf-8")
+            assert _wait_for(lambda: live_owner() is not None, timeout_s=30.0), (
+                stderr_path.read_text(encoding="utf-8")
+            )
             for pid_path in process_pid_paths:
-                assert _wait_for(
-                    pid_path.exists, timeout_s=30.0
-                ), stderr_path.read_text(encoding="utf-8")
+                assert _wait_for(pid_path.exists, timeout_s=30.0), (
+                    stderr_path.read_text(encoding="utf-8")
+                )
             agent_process_ids = tuple(
                 int(path.read_text(encoding="utf-8")) for path in process_pid_paths
             )

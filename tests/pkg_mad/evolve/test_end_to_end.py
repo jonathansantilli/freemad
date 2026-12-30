@@ -241,16 +241,16 @@ class TestRealAdapterEndToEnd:
             snap = orch.create_run("g")
             snap = orch.resume(snap.run_id)
             orch.step(snap.run_id)  # baseline — no agent call
-            assert not (
-                tmp_path / "stub.count"
-            ).exists(), "baseline must not call the worker"
+            assert not (tmp_path / "stub.count").exists(), (
+                "baseline must not call the worker"
+            )
             orch.step(snap.run_id)  # iteration 1 — spawns the stub
         finally:
             orch.close()
 
-        assert (
-            tmp_path / "stub.count"
-        ).read_text() == "1", "exactly one act() subprocess"
+        assert (tmp_path / "stub.count").read_text() == "1", (
+            "exactly one act() subprocess"
+        )
 
     def test_the_self_report_survives_the_round_trip(self, wired):
         """Prompt -> subprocess -> JSON -> parse -> extraction, end to end."""
