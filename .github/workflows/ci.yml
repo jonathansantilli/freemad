@@ -70,3 +70,31 @@ jobs:
           SMOKE: "1"
         run: |
           pytest -q tests/pkg_mad/agents/test_smoke_adapters.py tests/pkg_mad/tasks/test_smoke_autonomous_cli.py
+
+  # The dashboard UI ships as a prebuilt bundle in freemad/dashboard/static_app. This job
+  # is the only thing that exercises its toolchain, and the last step fails when a
+  # dependency change was merged without rebuilding the bundle that users receive.
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: freemad_dashboard_ui
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: freemad_dashboard_ui/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run UI tests
+        run: npm test
+      - name: Build the bundle
+        run: npm run build
+      - name: Committed bundle matches the build
+        run: git diff --exit-code -- ../freemad/dashboard/static_app
