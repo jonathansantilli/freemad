@@ -24,6 +24,7 @@ import anyio
 
 from freemad.config import load_config, ConfigError
 from freemad.dashboard.live_manager import LiveRunManager
+from freemad.dashboard.origin_guard import LOOPBACK_HOSTS, OriginGuard, is_loopback_bind
 from freemad.dashboard.task_live_manager import TaskLiveManager
 from freemad.dashboard.task_state import apply_task_event, initial_task_snapshot
 from freemad.tasks.store import TaskStore
@@ -51,6 +52,9 @@ class DashboardConfig:
     rate_limit_per_minute: int = 30
     enable_cors: bool = False
     cors_origins: List[str] | None = None
+    # Host header names the server answers to; None accepts any. `main` sets this to
+    # the loopback names when bound to loopback, which is what defeats DNS rebinding.
+    allowed_hosts: List[str] | None = None
 
 
 DEFAULT_OVERRIDE_PATH = Path("config_examples/user_override.yaml")
@@ -215,6 +219,16 @@ def create_app(cfg: DashboardConfig) -> FastAPI:
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    # Refuse cross-origin writes and unexpected Host headers before routing. An operator
+    # who enabled CORS has already said which other origins may call in.
+    cors_origins = list(cfg.cors_origins or [])
+    app.add_middleware(
+        OriginGuard,
+        allowed_hosts=cfg.allowed_hosts,
+        allowed_origins=cors_origins if cfg.enable_cors else None,
+        allow_any_origin=cfg.enable_cors and (not cors_origins or "*" in cors_origins),
+    )
 
     # Simple security headers middleware
     @app.middleware("http")
@@ -863,7 +877,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     cfg = DashboardConfig(
-        transcripts_dir=args.dir, evolve_store_path=Path(args.evolve_store)
+        transcripts_dir=args.dir,
+        evolve_store_path=Path(args.evolve_store),
+        # Bound to this machine only: answer to loopback names and nothing else. A wider
+        # bind is the operator's choice to be reachable by other names, so no list there.
+        allowed_hosts=sorted(LOOPBACK_HOSTS) if is_loopback_bind(args.host) else None,
     )
     app = create_app(cfg)
 
