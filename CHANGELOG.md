@@ -6,8 +6,28 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-30
+
+The `evolve` and `autonomous` runtimes ship in a release for the first time and are
+experimental: their configuration and CLI may still change. `debate` is unchanged.
+
+### Security
+- Dashboard: a write or WebSocket connection from another website's page is refused with
+  `403`. Before, any page open in the same browser could start runs, and so run the
+  configured agent commands, on a dashboard listening on this machine
+- Dashboard: the `Host` header is checked, which stops DNS rebinding. A loopback bind
+  answers only to loopback names; a network bind answers to IP addresses, loopback names
+  and the machine's own hostname. `--allowed-host NAME` adds a name, `*` turns the check off
+- Dashboard: `config_path` and transcript file names taken from requests are confined to
+  the working directory
+- The release build installs its build tools from a hash-pinned list
+
 ### Added
-- `evolve` runtime: goal-directed optimization over generations with a
+- `autonomous` runtime, first milestone (experimental): persisted, resumable `plan` and
+  `code` tasks with proposer, reviewer and arbiter stages, human answers and approvals,
+  and dashboard task pages
+- Dashboard `--allowed-host` option
+- `evolve` runtime (experimental): goal-directed optimization over generations with a
   deterministic judge (gates + score comparator), git-worktree lineage with
   score-trailer commits and tags, stall/loop supervision with debate-driven
   interventions (directive TTL), human escalation with `answer`/`--decline`,
