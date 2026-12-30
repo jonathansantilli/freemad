@@ -14,6 +14,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # Hash-pinned build tools for the release job; without this entry the pins go stale.
+  - package-ecosystem: "pip"
+    directory: "/.github/requirements"
+    schedule:
+      interval: "weekly"
   # The dashboard UI's lockfile decides what ships in freemad/dashboard/static_app;
   # without this entry its advisories never surfaced.
   - package-ecosystem: "npm"
