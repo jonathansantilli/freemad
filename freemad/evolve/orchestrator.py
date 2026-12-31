@@ -5,7 +5,7 @@ import os
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from freemad.agents.base import Agent
 from freemad.agents.factory import AgentFactory
@@ -156,6 +156,16 @@ class EvolveOrchestrator:
         if snapshot.status != EvolveRunStatus.RUNNING:
             return snapshot
         try:
+            # Before the baseline too: a run resumed between creation and its baseline
+            # with a different judge would otherwise measure the seed, and could even
+            # declare the target met, under a definition the run was not created with.
+            if self.fitness_hash() != self._fitness_hash_at_creation(snapshot):
+                return self._fatal_stop(
+                    run_id,
+                    snapshot,
+                    "fitness definition changed mid-run "
+                    "(judge and stop.target are immutable)",
+                )
             if snapshot.baseline_score is None:
                 return self._run_baseline(snapshot)
 
@@ -164,14 +174,6 @@ class EvolveOrchestrator:
             )
             if time.time() * 1000 >= wall_deadline_ms:
                 return self._stop(run_id, EvolveStopReason.WALL_CLOCK)
-
-            if self.fitness_hash() != self._fitness_hash_at_creation(snapshot):
-                return self._fatal_stop(
-                    run_id,
-                    snapshot,
-                    "fitness definition changed mid-run "
-                    "(judge and stop.target are immutable)",
-                )
             return self._run_iteration(snapshot)
         except LineageError as exc:
             # evolve.md section 4.2: there is no state in which the run needs a human to
@@ -1149,7 +1151,7 @@ class EvolveOrchestrator:
         goal, the stop conditions, the variation operator or the worker agent is caught
         -- judge-only hashing let `stop.target` be weakened mid-run in silence.
         """
-        return compute_manifest_hash(goal, to_dict(self._cfg)["evolve"])
+        return compute_manifest_hash(goal, _hashable_evolve(self._cfg))
 
     def fitness_hash(self) -> str:
         """What "better" and "done" mean: the judge, plus `stop.target`.
@@ -1160,7 +1162,7 @@ class EvolveOrchestrator:
         Everything else in the section (iteration caps, budgets, supervisor knobs) stays
         out, so resuming with a longer budget is still allowed.
         """
-        evolve = to_dict(self._cfg)["evolve"]
+        evolve = _hashable_evolve(self._cfg)
         return compute_manifest_hash(
             "", {"judge": evolve["judge"], "target": evolve["stop"]["target"]}
         )
@@ -1179,3 +1181,24 @@ class EvolveOrchestrator:
 
 def replace_hashes(verdict: JudgeVerdict, hashes: Dict[str, str]) -> JudgeVerdict:
     return replace(verdict, protected_hashes=dict(hashes))
+
+
+# Judge fields added after runs already existed, with the value that means "absent".
+# They are left out of the hashed view at that value, so a run created before the field
+# existed still resumes; set to anything else they are hashed like the rest.
+_LATER_STAGE_DEFAULTS: Tuple[Tuple[str, Any], ...] = (("repeats", 1),)
+_LATER_COMPARATOR_DEFAULTS: Tuple[Tuple[str, Any], ...] = (("epsilon_rel", 0.0),)
+
+
+def _hashable_evolve(cfg: Config) -> Dict[str, Any]:
+    evolve: Dict[str, Any] = to_dict(cfg)["evolve"]
+    judge = evolve["judge"]
+    for entries, defaults in (
+        (judge["stages"], _LATER_STAGE_DEFAULTS),
+        (judge["comparator"], _LATER_COMPARATOR_DEFAULTS),
+    ):
+        for entry in entries:
+            for key, default in defaults:
+                if key in entry and entry[key] == default:
+                    del entry[key]
+    return evolve

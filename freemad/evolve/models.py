@@ -111,9 +111,12 @@ class JudgeStageResult:
     stdout_excerpt: str = ""
     stderr_excerpt: str = ""
     parsed_components: Dict[str, float] = field(default_factory=dict)
+    # Per-run values behind each component when the stage ran more than once
+    # (`repeats`); `parsed_components` then holds their medians.
+    component_samples: Dict[str, Tuple[float, ...]] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "name": self.name,
             "command": self.command,
             "parse": self.parse,
@@ -123,6 +126,13 @@ class JudgeStageResult:
             "stderr_excerpt": self.stderr_excerpt,
             "parsed_components": dict(self.parsed_components),
         }
+        # Omitted when empty so events written without repeats are byte-identical to
+        # those written before the field existed.
+        if self.component_samples:
+            out["component_samples"] = {
+                k: list(v) for k, v in self.component_samples.items()
+            }
+        return out
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "JudgeStageResult":
@@ -139,6 +149,10 @@ class JudgeStageResult:
             parsed_components={
                 str(k): float(v)
                 for k, v in dict(data.get("parsed_components", {})).items()
+            },
+            component_samples={
+                str(k): tuple(float(x) for x in v)
+                for k, v in dict(data.get("component_samples", {})).items()
             },
         )
 

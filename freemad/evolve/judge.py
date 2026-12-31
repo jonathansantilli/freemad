@@ -5,7 +5,8 @@ import math
 import os
 import shlex
 import subprocess
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -87,6 +88,40 @@ def _compare(actual: float, op: str, threshold: float) -> bool:
         raise ValueError(f"unsupported gate op: {op}") from None
 
 
+def effective_epsilon(
+    term: ComparatorTermConfig, reference: float, other: Optional[float] = None
+) -> float:
+    """The tolerance in force when comparing two values of a component.
+
+    The larger of the absolute `epsilon` and `epsilon_rel` of the larger magnitude, so
+    the tolerance keeps pace with a score that has grown.
+
+    Comparisons pass both values. The tolerance must not depend on which of the two is
+    the incumbent: if it did, "A ties B" and "B beats A" could both hold on one term,
+    and a multi-term comparator could then commit A -> B -> A forever without either
+    being an improvement.
+    """
+    magnitude = abs(reference) if other is None else max(abs(reference), abs(other))
+    return max(term.epsilon, term.epsilon_rel * magnitude)
+
+
+def median_of(values: Sequence[float]) -> float:
+    """Median of a non-empty sequence that neither overflows nor underflows.
+
+    `(lo + hi) / 2` overflows for two huge values of the same sign; `lo/2 + hi/2`
+    loses a subnormal. The gap between same-sign values is always representable, and
+    the sum of opposite-sign values always is.
+    """
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    lo, hi = ordered[mid - 1], ordered[mid]
+    if (lo < 0) == (hi < 0):
+        return lo + (hi - lo) / 2
+    return (lo + hi) / 2
+
+
 def compare_scores(
     a: ScoreVector, b: ScoreVector, comparator: Sequence[ComparatorTermConfig]
 ) -> bool:
@@ -101,7 +136,7 @@ def compare_scores(
         if av is None or bv is None:
             return False
         diff = av - bv
-        if abs(diff) <= term.epsilon:
+        if abs(diff) <= effective_epsilon(term, bv, av):
             continue
         if term.direction == CompareDirection.MAXIMIZE:
             return diff > 0
@@ -126,14 +161,15 @@ def compare_scores_detail(
         if av is None or bv is None:
             return (False, f"component '{term.component}' missing during comparison")
         diff = av - bv
-        if abs(diff) <= term.epsilon:
+        epsilon = effective_epsilon(term, bv, av)
+        if abs(diff) <= epsilon:
             continue
         better = diff > 0 if term.direction == CompareDirection.MAXIMIZE else diff < 0
         return (
             better,
             (
                 f"component '{term.component}': candidate={av:.6g} incumbent={bv:.6g} "
-                f"diff={diff:.6g} epsilon={term.epsilon:.6g}"
+                f"diff={diff:.6g} epsilon={epsilon:.6g}"
             ),
         )
     return (False, "no comparator term exceeded its epsilon (tie within bounds)")
@@ -159,7 +195,11 @@ def within_regress_bounds(
                 False,
                 f"component '{term.component}' missing during regression check",
             )
-        limit = term.epsilon if term.max_regress is None else term.max_regress
+        limit = (
+            effective_epsilon(term, ev)
+            if term.max_regress is None
+            else term.max_regress
+        )
         maximizing = term.direction == CompareDirection.MAXIMIZE
         allowed_worst = ev - limit if maximizing else ev + limit
         violated = cv < allowed_worst if maximizing else cv > allowed_worst
@@ -265,6 +305,72 @@ class Judge:
         *,
         run_id: Optional[str] = None,
     ) -> StageOutcome:
+        """Run a stage `repeats` times; fail closed on any failure, else take medians.
+
+        `timeout_sec` bounds the stage as a whole, not each repeat: every run gets what
+        is left of it, so repeats cannot multiply how long judging may take.
+        """
+        deadline = time.monotonic() + stage.timeout_sec
+        outcomes: List[StageOutcome] = []
+        for _ in range(max(1, stage.repeats)):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return StageOutcome(
+                    result=JudgeStageResult(
+                        name=stage.name,
+                        command=stage.command,
+                        parse=stage.parse,
+                        timed_out=True,
+                        stderr_excerpt=(
+                            f"stage timed out after {stage.timeout_sec}s across "
+                            f"{len(outcomes)} of {stage.repeats} repeats"
+                        ),
+                    ),
+                    ok=False,
+                )
+            outcome = self._run_stage_once(
+                stage, worktree_path, run_id=run_id, timeout_sec=remaining
+            )
+            if not outcome.ok:
+                return outcome
+            outcomes.append(outcome)
+        last = outcomes[-1]
+        if len(outcomes) == 1:
+            return last
+        samples = {
+            component: tuple(o.result.parsed_components[component] for o in outcomes)
+            for component in last.result.parsed_components
+        }
+        medians = {
+            component: median_of(values) for component, values in samples.items()
+        }
+        if not all(math.isfinite(v) for v in medians.values()):
+            # Each sample was finite; fail closed rather than score an aggregate that is not.
+            return StageOutcome(
+                result=replace(
+                    last.result,
+                    parsed_components={},
+                    component_samples=samples,
+                    stderr_excerpt="fail-closed: median of repeats is not finite",
+                ),
+                ok=False,
+            )
+        return StageOutcome(
+            result=replace(
+                last.result, parsed_components=medians, component_samples=samples
+            ),
+            ok=True,
+        )
+
+    def _run_stage_once(
+        self,
+        stage: JudgeStageConfig,
+        worktree_path: Path,
+        *,
+        run_id: Optional[str] = None,
+        timeout_sec: Optional[float] = None,
+    ) -> StageOutcome:
+        timeout = stage.timeout_sec if timeout_sec is None else timeout_sec
         # shlex, not str.split: `pytest -k "not slow"` is a single argument.
         cmd = shlex.split(stage.command)
         judge = self._cfg.evolve.judge
@@ -303,7 +409,7 @@ class Judge:
                 argv,
                 text=True,
                 capture_output=True,
-                timeout=stage.timeout_sec,
+                timeout=timeout,
                 check=False,
                 **run_kwargs,
             )

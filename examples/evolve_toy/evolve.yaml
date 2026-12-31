@@ -43,6 +43,9 @@ evolve:
         timeout_sec: 120
         parse: json_stdout
         provides: [ops_per_sec]
+        # Three half-second runs, scored by their median: one lucky run cannot become
+        # the incumbent.
+        repeats: 3
     gate:
       - component: ops_per_sec
         op: ">"
@@ -56,6 +59,9 @@ evolve:
         # improvement -- and 400 was still inside the spread on a busy machine. 800 is
         # ~6 sigma; the real optimization is worth ~3000x, so nothing genuine is lost.
         epsilon: 800.0
+        # Noise grows with the score: at the ~10M ops/sec the closed form reaches, 800
+        # is nothing. 5% of the incumbent keeps re-measurements from counting as gains.
+        epsilon_rel: 0.05
     protected_paths:
       - bench.py
       - tests/

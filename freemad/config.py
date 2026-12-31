@@ -194,6 +194,9 @@ class GatePredicateConfig:
     value: float
 
 
+MAX_STAGE_REPEATS = 25
+
+
 @dataclass(frozen=True)
 class ComparatorTermConfig:
     component: str
@@ -202,6 +205,11 @@ class ComparatorTermConfig:
     # Maximum allowed regression versus best-ever on this component.
     # None means: bound by epsilon (prevents cumulative drift).
     max_regress: Optional[float] = None
+    # Tolerance as a fraction of the score being compared against. The tolerance in
+    # force is max(epsilon, epsilon_rel * |reference|): a benchmark's noise grows with
+    # the number it reports, so an absolute epsilon calibrated at the seed is too tight
+    # once the score has multiplied.
+    epsilon_rel: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -211,6 +219,10 @@ class JudgeStageConfig:
     timeout_sec: int = 600
     parse: JudgeParseMode = JudgeParseMode.EXIT_CODE
     provides: tuple[str, ...] = ()
+    # Run the stage this many times; every run must succeed, and each component is the
+    # median of the runs. One measurement can be a lucky outlier that then blocks every
+    # genuinely better candidate.
+    repeats: int = 1
 
 
 @dataclass(frozen=True)
@@ -644,6 +656,11 @@ def _validate_evolve(evolve: EvolveConfig, agents: List[AgentConfig]) -> None:
             raise ConfigError(
                 f"evolve.judge stage {stage.name} command must be non-empty"
             )
+        if not 1 <= stage.repeats <= MAX_STAGE_REPEATS:
+            raise ConfigError(
+                f"evolve.judge stage {stage.name} repeats must be between 1 and "
+                f"{MAX_STAGE_REPEATS}"
+            )
         if stage.timeout_sec <= 0:
             raise ConfigError(
                 f"evolve.judge stage {stage.name} timeout_sec must be > 0"
@@ -706,6 +723,14 @@ def _validate_evolve(evolve: EvolveConfig, agents: List[AgentConfig]) -> None:
                 raise ConfigError(
                     f"evolve.judge.comparator[{term.component}] epsilon must be a "
                     f"finite number >= 0"
+                )
+            # Below 1: at 1 or more, every pair of same-sign scores ties however far
+            # apart, and values of opposite sign can tie -- which lets a multi-term
+            # comparator cycle inside the default regression bound.
+            if not 0 <= term.epsilon_rel < 1:  # also false for NaN
+                raise ConfigError(
+                    f"evolve.judge.comparator[{term.component}] epsilon_rel must be a "
+                    f"number >= 0 and < 1"
                 )
             if term.max_regress is not None and (
                 not math.isfinite(term.max_regress) or term.max_regress < 0
@@ -1006,6 +1031,23 @@ def _coerce_gate_predicates(items: Any, label: str) -> tuple[GatePredicateConfig
     return tuple(predicates)
 
 
+def _number(value: Any, what: str) -> float:
+    """A YAML/JSON number, or a string that is one. Not a bool, not "5%"."""
+    if isinstance(value, bool):
+        raise ConfigError(f"{what} must be a number, got {value!r}")
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{what} must be a number, got {value!r}") from None
+
+
+def _whole_number(value: Any, what: str) -> int:
+    """An integer as written. `true`, `2.9` and "3" are not silently made into one."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{what} must be a whole number, got {value!r}")
+    return value
+
+
 def _coerce_comparator(items: Any) -> tuple[ComparatorTermConfig, ...]:
     if not items:
         return ()
@@ -1024,9 +1066,17 @@ def _coerce_comparator(items: Any) -> tuple[ComparatorTermConfig, ...]:
                     CompareDirection,
                     "evolve.judge.comparator direction",
                 ),
-                epsilon=float(item.get("epsilon", 0.0)),
+                epsilon=_number(
+                    item.get("epsilon", 0.0), "evolve.judge.comparator epsilon"
+                ),
                 max_regress=(
-                    float(max_regress_raw) if max_regress_raw is not None else None
+                    _number(max_regress_raw, "evolve.judge.comparator max_regress")
+                    if max_regress_raw is not None
+                    else None
+                ),
+                epsilon_rel=_number(
+                    item.get("epsilon_rel", 0.0),
+                    "evolve.judge.comparator epsilon_rel",
                 ),
             )
         )
@@ -1070,6 +1120,9 @@ def _coerce_judge_stages(items: Any) -> tuple[JudgeStageConfig, ...]:
                     "evolve.judge stage parse",
                 ),
                 provides=tuple(str(x).strip() for x in list(provides_raw or [])),
+                repeats=_whole_number(
+                    item.get("repeats", 1), "evolve.judge stage repeats"
+                ),
             )
         )
     return tuple(stages)
