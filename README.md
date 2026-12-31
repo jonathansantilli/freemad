@@ -672,8 +672,8 @@ If you use this implementation in your research, please cite it (machine-readabl
 @software{freemad2025,
   author = {Santilli, Jonathan},
   title = {FREE-MAD: Consensus-Free Multi-Agent Debate Implementation},
-  version = {2.0.0},
-  year = {2025},
+  version = {2.1.0},
+  year = {2026},
   url = {https://github.com/jonathansantilli/freemad}
 }
 ```
