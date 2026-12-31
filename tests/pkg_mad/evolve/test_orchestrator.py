@@ -4,6 +4,8 @@ import sys
 
 import subprocess
 from dataclasses import replace
+
+import pytest
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -246,6 +248,42 @@ class TestBaseline:
         final = orch2.step(snap.run_id)
         assert final.status == EvolveRunStatus.FAILED
         assert "fitness definition changed mid-run" in (final.error or "")
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda judge: replace(
+                judge, comparator=(replace(judge.comparator[0], epsilon_rel=0.5),)
+            ),
+            lambda judge: replace(
+                judge,
+                stages=tuple(
+                    replace(stage, repeats=2) if stage.provides else stage
+                    for stage in judge.stages
+                ),
+            ),
+        ],
+        ids=["epsilon_rel", "repeats"],
+    )
+    def test_judge_change_before_the_baseline_is_fatal(
+        self, toy_repo, tmp_path, change
+    ):
+        # Resumed between creation and its baseline with a different judge: the seed
+        # must not be measured, let alone the target declared met, under a definition
+        # the run was not created with.
+        cfg = make_config(toy_repo, tmp_path)
+        orch = build_orchestrator(cfg, [])
+        snap = orch.create_run("g")
+        snap = orch.resume(snap.run_id)
+        assert snap.baseline_score is None
+        cfg2 = replace(cfg, evolve=replace(cfg.evolve, judge=change(cfg.evolve.judge)))
+        orch2 = EvolveOrchestrator(cfg2, store_path=cfg.evolve.store_path)
+        final = orch2.step(snap.run_id)
+        kinds = [e.kind.value for e in orch2._store.list_events(snap.run_id)]
+        assert final.status == EvolveRunStatus.FAILED
+        assert "fitness definition changed mid-run" in (final.error or "")
+        assert final.baseline_score is None
+        assert "baseline_judged" not in kinds
 
 
 class TestIterations:

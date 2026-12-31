@@ -8,12 +8,14 @@ much each scored component moves on its own, and says what epsilon would sit abo
 
 from __future__ import annotations
 
+import math
 import statistics
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from freemad.config import ComparatorTermConfig
+from freemad.evolve.judge import effective_epsilon, median_of
 from freemad.evolve.models import JudgeVerdict
 from freemad.types import CompareDirection, StrEnum
 
@@ -52,7 +54,13 @@ class ComponentNoise:
     stdev: float
     spread: float
     epsilon: float
+    epsilon_rel: float
+    # max(epsilon, epsilon_rel * |median|): the tolerance in force at the seed's score.
+    effective_epsilon: float
     recommended_epsilon: float
+    # The same recommendation as a fraction of the smallest sample magnitude, for
+    # `epsilon_rel`; None when no usable fraction exists (see _relative_recommendation).
+    recommended_epsilon_rel: Optional[float]
     # Share of sample pairs that differ by more than the configured epsilon: how often
     # two judgings of the same code would not be treated as a tie.
     pairs_beyond_epsilon: float
@@ -70,7 +78,10 @@ class ComponentNoise:
             "stdev": self.stdev,
             "spread": self.spread,
             "epsilon": self.epsilon,
+            "epsilon_rel": self.epsilon_rel,
+            "effective_epsilon": self.effective_epsilon,
             "recommended_epsilon": self.recommended_epsilon,
+            "recommended_epsilon_rel": self.recommended_epsilon_rel,
             "pairs_beyond_epsilon": self.pairs_beyond_epsilon,
             "verdict": self.verdict.value,
         }
@@ -100,10 +111,16 @@ class CalibrationReport:
         for c in self.components:
             if c.verdict == NoiseVerdict.EPSILON_BELOW_NOISE:
                 out.append(
-                    f"component '{c.component}': epsilon {c.epsilon:g} is inside the "
-                    f"judge's own noise (stdev {c.stdev:g}, spread {c.spread:g}; "
+                    f"component '{c.component}': the tolerance in force "
+                    f"({c.effective_epsilon:g}) is inside the judge's own noise "
+                    f"(stdev {c.stdev:g}, spread {c.spread:g}; "
                     f"{c.pairs_beyond_epsilon:.0%} of identical-code pairs differ by "
-                    f"more). Raise epsilon to about {c.recommended_epsilon:g}."
+                    f"more). Raise epsilon to about {c.recommended_epsilon:g}"
+                    + (
+                        f", or epsilon_rel to about {c.recommended_epsilon_rel:.3g}."
+                        if c.recommended_epsilon_rel is not None
+                        else "."
+                    )
                 )
             elif c.verdict == NoiseVerdict.NOT_MEASURED:
                 out.append(
@@ -118,7 +135,8 @@ class CalibrationReport:
             if c.verdict == NoiseVerdict.MARGINAL:
                 out.append(
                     f"component '{c.component}': no two of {len(c.samples)} samples "
-                    f"differed by more than epsilon {c.epsilon:g}, but that is below "
+                    f"differed by more than the tolerance in force "
+                    f"({c.effective_epsilon:g}), but that is below "
                     f"the recommended {c.recommended_epsilon:g} (stdev {c.stdev:g}); "
                     f"more runs, or a larger epsilon, would settle it"
                 )
@@ -141,39 +159,79 @@ class CalibrationReport:
         }
 
 
+def _not_measured(
+    term: ComparatorTermConfig, values: Tuple[float, ...]
+) -> ComponentNoise:
+    first = values[0] if values else 0.0
+    return ComponentNoise(
+        component=term.component,
+        direction=term.direction,
+        samples=values,
+        minimum=first,
+        maximum=first,
+        median=first,
+        mean=first,
+        stdev=0.0,
+        spread=0.0,
+        epsilon=term.epsilon,
+        epsilon_rel=term.epsilon_rel,
+        effective_epsilon=term.epsilon,
+        recommended_epsilon=term.epsilon,
+        recommended_epsilon_rel=None,
+        pairs_beyond_epsilon=0.0,
+        verdict=NoiseVerdict.NOT_MEASURED,
+    )
+
+
+def _relative_recommendation(
+    recommended: float, values: Tuple[float, ...]
+) -> Optional[float]:
+    """`recommended` as a fraction of the smallest sample magnitude, if one is usable.
+
+    Against the smallest magnitude, so the fraction still covers the noise for the pair
+    it is weakest on. None when a sample is zero (no fraction of zero is a tolerance) or
+    when the fraction would reach 1, where it stops telling scores apart at all: noise
+    that large is a judge to fix, not a tolerance to set.
+    """
+    if any(v == 0 for v in values):
+        return None
+    fraction = recommended / min(abs(v) for v in values)
+    return fraction if fraction < 1 else None
+
+
 def summarize_component(
     term: ComparatorTermConfig, samples: Sequence[float]
 ) -> ComponentNoise:
     values = tuple(float(v) for v in samples)
     if len(values) < 2:
-        return ComponentNoise(
-            component=term.component,
-            direction=term.direction,
-            samples=values,
-            minimum=values[0] if values else 0.0,
-            maximum=values[0] if values else 0.0,
-            median=values[0] if values else 0.0,
-            mean=values[0] if values else 0.0,
-            stdev=0.0,
-            spread=0.0,
-            epsilon=term.epsilon,
-            recommended_epsilon=term.epsilon,
-            pairs_beyond_epsilon=0.0,
-            verdict=NoiseVerdict.NOT_MEASURED,
-        )
-    stdev = statistics.stdev(values)
+        return _not_measured(term, values)
+    try:
+        stdev = statistics.stdev(values)
+        mean = statistics.fmean(values)
+    except OverflowError:
+        # Scores too large to take statistics of; say so rather than crash.
+        return _not_measured(term, values)
     spread = max(values) - min(values)
     recommended = max(SIGMA_MULTIPLIER * stdev, spread)
+    if not all(math.isfinite(x) for x in (stdev, mean, spread, recommended)):
+        return _not_measured(term, values)
     pair_count = len(values) * (len(values) - 1) // 2
+    # The same symmetric tolerance the comparator applies to a candidate/incumbent pair.
     beyond = (
-        sum(1 for a, b in combinations(values, 2) if abs(a - b) > term.epsilon)
+        sum(
+            1
+            for a, b in combinations(values, 2)
+            if abs(a - b) > effective_epsilon(term, a, b)
+        )
         / pair_count
     )
+    median = median_of(values)
+    in_force = effective_epsilon(term, median)
     # A pair of identical-code judgings beyond epsilon is a pair the comparator would
     # not call a tie, so one is enough to say the epsilon is too tight.
     if beyond > 0:
         verdict = NoiseVerdict.EPSILON_BELOW_NOISE
-    elif term.epsilon < recommended:
+    elif in_force < recommended:
         verdict = NoiseVerdict.MARGINAL
     else:
         verdict = NoiseVerdict.OK
@@ -183,12 +241,15 @@ def summarize_component(
         samples=values,
         minimum=min(values),
         maximum=max(values),
-        median=statistics.median(values),
-        mean=statistics.fmean(values),
+        median=median,
+        mean=mean,
         stdev=stdev,
         spread=spread,
         epsilon=term.epsilon,
+        epsilon_rel=term.epsilon_rel,
+        effective_epsilon=in_force,
         recommended_epsilon=recommended,
+        recommended_epsilon_rel=_relative_recommendation(recommended, values),
         pairs_beyond_epsilon=beyond,
         verdict=verdict,
     )

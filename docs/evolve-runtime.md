@@ -145,10 +145,12 @@ evolve:
         command: python bench.py
         parse: json_stdout
         provides: [ops_per_sec]
+        repeats: 3            # run it 3 times, score the median (default 1)
     gate:
       - {component: ops_per_sec, op: ">", value: 0}
     comparator:
-      - {component: ops_per_sec, direction: maximize, epsilon: 2.0}
+      # tolerance in force = max(epsilon, epsilon_rel * larger |score| of the two compared)
+      - {component: ops_per_sec, direction: maximize, epsilon: 2.0, epsilon_rel: 0.05}
     protected_paths: [bench.py, tests/]
     network: false            # black-hole proxies for judge stages and worker commands
     env_passthrough: []       # extra env vars a judge legitimately needs
@@ -198,11 +200,33 @@ the judge itself alters a protected path, which rejects every candidate in a rea
 
 What it does not tell you: each component is measured on its own, so it says nothing
 about how a multi-term comparator behaves jointly; a term's `max_regress` defaults to its
-epsilon, so raising epsilon loosens that bound unless you set `max_regress` yourself; and
-a run still admits a candidate on a single judging; and the noise is measured at the
-seed's score, while a benchmark's noise usually grows with the number it reports, so an
-epsilon that is safe at the baseline can be too tight once the score has multiplied. It only measures; it never edits the
+tolerance, so raising epsilon loosens that bound unless you set `max_regress` yourself;
+and the noise is measured at the seed's score only. It only measures; it never edits the
 config.
+
+Two judge settings keep noise out of the lineage once a run is under way:
+
+- **`epsilon_rel`** on a comparator term is a tolerance as a fraction of the scores being
+  compared, from 0 up to (not including) 1. The tolerance in force between a candidate
+  and the incumbent is `max(epsilon, epsilon_rel × the larger of the two magnitudes)`;
+  using the larger of the two means a tie is a tie whichever of them is the incumbent. A
+  benchmark's noise usually grows with the number it reports: an absolute epsilon that
+  is safe at a 3,000 ops/sec baseline is far inside the noise at 10 million, where every
+  re-measurement would look like an improvement. `calibrate` reports a
+  `recommended_epsilon_rel` alongside the absolute one, as a fraction of the smallest
+  sample; it is `null` when a sample is zero or when the noise is as large as the score
+  itself. The default regression bound (`max_regress` unset) uses the same fraction of
+  the best-ever score.
+- **`repeats`** on a judge stage runs it that many times (1 to 25) and scores the
+  **median** of each component, with the individual samples kept in the
+  `candidate_judged` event. A single judging can be a lucky outlier; once committed it
+  becomes the bar every later candidate has to clear. Every repeat must succeed — one
+  failure fails the stage, as a single run would. `timeout_sec` bounds the stage as a
+  whole: all repeats share it, so raise it when you raise `repeats`.
+
+Both are part of the judge definition, so changing them mid-run is a `FATAL_ERROR` like
+any other judge change. Left at their defaults they do not alter a run's manifest hash,
+so runs started before they existed still resume.
 
 ## Running against a real repository
 

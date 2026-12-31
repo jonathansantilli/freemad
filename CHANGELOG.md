@@ -10,6 +10,10 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 - `freemad evolve calibrate`: judges the unmodified seed several times and reports each
   comparator component's noise against its `epsilon`, with a recommended value, so a
   threshold inside the judge's own noise is caught before a run commits noise as progress
+- Evolve comparator `epsilon_rel`: a tolerance relative to the score being compared
+  against, so the bar for "better" keeps pace when the score grows by orders of magnitude
+- Evolve judge stage `repeats`: run a stage several times and score the median, so one
+  lucky measurement cannot become the incumbent
 
 ### Fixed
 - A comparator `epsilon` or `max_regress` of NaN or infinity is rejected at load. NaN made
