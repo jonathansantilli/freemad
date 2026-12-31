@@ -50,11 +50,12 @@ evolve:
     comparator:
       - component: ops_per_sec
         direction: maximize
-        # Measured over 25 runs: median ~2771, sigma ~102, spread ~368. An epsilon of
-        # 50 is half a sigma -- two runs of *identical* code differ by more than that
-        # ~73% of the time, so noise alone got committed as an improvement. 400 is
-        # ~4 sigma; the real optimization is worth ~3000x, so nothing genuine is lost.
-        epsilon: 400.0
+        # `freemad evolve calibrate --config evolve.yaml` measures this. Typical on a
+        # laptop: median ~2800-3000, sigma ~100-135, spread up to ~470 over ten runs.
+        # An epsilon of 50 is half a sigma -- noise alone got committed as an
+        # improvement -- and 400 was still inside the spread on a busy machine. 800 is
+        # ~6 sigma; the real optimization is worth ~3000x, so nothing genuine is lost.
+        epsilon: 800.0
     protected_paths:
       - bench.py
       - tests/

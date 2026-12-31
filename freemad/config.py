@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field, replace
@@ -701,11 +702,14 @@ def _validate_evolve(evolve: EvolveConfig, agents: List[AgentConfig]) -> None:
                 raise ConfigError(
                     f"evolve.judge.comparator[{term.component}] direction must be maximize|minimize"
                 )
-            if term.epsilon < 0:
+            if not math.isfinite(term.epsilon) or term.epsilon < 0:
                 raise ConfigError(
-                    f"evolve.judge.comparator[{term.component}] epsilon must be >= 0"
+                    f"evolve.judge.comparator[{term.component}] epsilon must be a "
+                    f"finite number >= 0"
                 )
-            if term.max_regress is not None and term.max_regress < 0:
+            if term.max_regress is not None and (
+                not math.isfinite(term.max_regress) or term.max_regress < 0
+            ):
                 raise ConfigError(
                     f"evolve.judge.comparator[{term.component}] max_regress must be >= 0 if set"
                 )

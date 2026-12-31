@@ -38,6 +38,9 @@ freemad …` finds it, elsewhere put the environment's `bin/` on your PATH.
 # 0. Validate config, repo cleanliness, and dry-run the judge on the seed
 freemad evolve validate --config evolve.yaml
 
+# 0b. Measure the judge's own noise on the seed, and check each epsilon sits above it
+freemad evolve calibrate --config evolve.yaml --runs 10
+
 # 1. Start an unattended optimization run
 freemad evolve start --config evolve.yaml "make slow_sum as fast as possible"
 
@@ -169,6 +172,37 @@ the input, and `--config examples/evolve_toy/evolve.yaml` run from the repositor
 not optimise the outer repository. (`output.transcript_dir` and `cache.dir` are outputs and
 resolve against the working directory, as for the other runtimes.) Evolve's own debate
 transcripts land beside the store.
+
+## Choosing epsilon
+
+A comparator term admits a candidate that beats the incumbent by more than `epsilon`. A
+benchmark is never perfectly repeatable, so if two judgings of *identical* code differ by
+more than epsilon, noise can be committed as an improvement. `evolve calibrate` judges the
+unmodified seed `--runs` times (default 10). Each sample gets a fresh worktree where a run
+would put it, with the protected paths restored and re-verified exactly as an iteration
+does. For every comparator component it reports the samples, their standard deviation and
+spread, the share of sample pairs that differ by more than the configured epsilon, a
+recommended epsilon (four standard deviations, and never less than the spread actually
+seen), and a verdict:
+
+| Verdict | Meaning | Exit |
+|---|---|---|
+| `ok` | epsilon is at or above the recommended value | 0 |
+| `marginal` | no two samples differed by more than epsilon, but it is below the recommended value; reported under `warnings` | 0 |
+| `epsilon_below_noise` | at least one pair of identical-code judgings differed by more than epsilon | 2 |
+| `not_measured` | fewer than two passing runs reported the component, so there is nothing to measure | 2 |
+
+It also exits 2, with the reason under `problems`, when the judge fails on the seed in any
+run — a judge that is flaky on unchanged code rejects good candidates at random — or when
+the judge itself alters a protected path, which rejects every candidate in a real run.
+
+What it does not tell you: each component is measured on its own, so it says nothing
+about how a multi-term comparator behaves jointly; a term's `max_regress` defaults to its
+epsilon, so raising epsilon loosens that bound unless you set `max_regress` yourself; and
+a run still admits a candidate on a single judging; and the noise is measured at the
+seed's score, while a benchmark's noise usually grows with the number it reports, so an
+epsilon that is safe at the baseline can be too tight once the score has multiplied. It only measures; it never edits the
+config.
 
 ## Running against a real repository
 

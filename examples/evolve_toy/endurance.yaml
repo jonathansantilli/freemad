@@ -49,7 +49,7 @@ evolve:
     gate:
       - {component: ops_per_sec, op: ">", value: 0}
     comparator:
-      - {component: ops_per_sec, direction: maximize, epsilon: 400.0}  # ~4 sigma of measured noise
+      - {component: ops_per_sec, direction: maximize, epsilon: 800.0}  # ~6 sigma of the seed's noise (evolve calibrate)
     protected_paths:
       - bench.py
       - tests/
