@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import List, Optional
@@ -43,6 +44,9 @@ class ProtectedPathTampering(LineageError):
     """
 
 
+_JUDGE_SUFFIX = "-judge"
+
+
 class Lineage:
     """All git operations for an evolve run: worktrees, commits, tags, branches."""
 
@@ -60,7 +64,15 @@ class Lineage:
     def run_branch(self) -> str:
         return f"{self._cfg.evolve.run_branch_prefix}{self._run_id}"
 
-    def _git(self, *args: str, cwd: Optional[Path] = None) -> str:
+    def _git(
+        self,
+        *args: str,
+        cwd: Optional[Path] = None,
+        index_file: Optional[Path] = None,
+    ) -> str:
+        env = None
+        if index_file is not None:
+            env = {**os.environ, "GIT_INDEX_FILE": str(index_file)}
         proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
             ["git", *args],
             cwd=str(cwd or self._repo),
@@ -68,6 +80,7 @@ class Lineage:
             capture_output=True,
             timeout=120,
             check=False,
+            env=env,
         )
         if proc.returncode != 0:
             raise LineageError(
@@ -133,13 +146,16 @@ class Lineage:
         turning a committed, branch-advanced iteration into a crash. A worktree left
         behind is recoverable (`cleanup_orphan_worktrees` on resume); a lost return is not.
         """
-        path = self.worktree_path(iteration)
-        if not path.exists():
-            return
-        try:
-            self._remove_worktree_dir(path)
-        except (LineageError, OSError):
-            return
+        for path in (
+            self.worktree_path(iteration),
+            self.judge_worktree_path(iteration),
+        ):
+            if not path.exists():
+                continue
+            try:
+                self._remove_worktree_dir(path)
+            except (LineageError, OSError):
+                continue
         try:
             self._worktree_root.rmdir()
         except OSError:
@@ -178,44 +194,128 @@ class Lineage:
         specs.append(":(exclude).freemad/**")
         return specs
 
-    def commit_candidate(
-        self, worktree: Path, iteration: int, score_dict_json: str
+    def freeze_candidate(self, worktree: Path, parent: str) -> str:
+        """Fix what the candidate *is*, before anything is judged; return its tree id.
+
+        The tree is `parent` plus everything the worker left in the worktree, minus the
+        paths that never enter the lineage. It is built in a private index seeded from
+        `parent`, so it does not depend on what the worker -- or `diff_stat` -- did to
+        the worktree's own index, on where the worker left HEAD, or on commits the
+        worker made: only the files on disk count, and `parent` is the run-branch tip
+        the iteration started from.
+
+        Call it after `restore_protected`, so the tree carries the seed's copy of every
+        protected path. Judge a fresh checkout of the result (`create_judge_worktree`),
+        never this worktree, and commit it with `commit_frozen`.
+        """
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="freemad-freeze-") as td:
+            index = Path(td) / "index"
+            self._git("read-tree", parent, cwd=worktree, index_file=index)
+            self._git(
+                "add",
+                "-A",
+                "--",
+                ".",
+                *self._lineage_exclude_pathspecs(),
+                cwd=worktree,
+                index_file=index,
+            )
+            tree = self._git("write-tree", cwd=worktree, index_file=index).strip()
+        if tree == self._git("rev-parse", f"{parent}^{{tree}}").strip():
+            # A candidate whose only edits were to protected paths lands here after
+            # restoration, as does one that only produced excluded artefacts.
+            raise NoChangesToCommit(
+                "nothing left to commit after protected paths were restored"
+            )
+        return tree
+
+    def head_moved(self, worktree: Path, parent: str) -> bool:
+        """True when the worker left HEAD somewhere other than `parent`.
+
+        A worker that commits its own work leaves a clean worktree; it still produced
+        changes. An unborn branch (no HEAD at all) counts as moved.
+        """
+        try:
+            return self._git("rev-parse", "HEAD", cwd=worktree).strip() != parent
+        except LineageError:
+            return True
+
+    def tree_diff_stat(self, parent: str, tree: str) -> str:
+        """Stat of the frozen candidate against its parent: what a commit would show."""
+        return self._git("diff", "--stat", parent, tree).strip()
+
+    def reset_run_branch(self, to_sha: str, expected_old_sha: str) -> None:
+        """Move the run branch back to a commit the store knows about."""
+        self._git(
+            "update-ref", f"refs/heads/{self.run_branch}", to_sha, expected_old_sha
+        )
+
+    def delete_version_tags_at(self, sha: str) -> None:
+        """Best-effort: drop this run's version tags that point at `sha`."""
+        prefix = f"{self._cfg.evolve.run_branch_prefix}{self._run_id}/v"
+        try:
+            tags = self._git("tag", "--points-at", sha).split()
+        except LineageError:
+            return
+        for tag in tags:
+            if not tag.startswith(prefix):
+                continue
+            try:
+                self._git("tag", "-d", tag)
+            except LineageError:
+                continue
+
+    def judge_worktree_path(self, iteration: int) -> Path:
+        return self._worktree_root / f"it{iteration}{_JUDGE_SUFFIX}"
+
+    def create_judge_worktree(self, iteration: int, tree: str, parent: str) -> Path:
+        """A fresh checkout of the frozen candidate, for the judge and nothing else.
+
+        The judge must measure what a checkout of the accepted commit will contain. The
+        worker's worktree cannot promise that: it holds untracked and ignored leftovers
+        (an installed dependency, a stale `.pyc`), files excluded from the lineage, and
+        bytes git would normalise on checkout. A new worktree of the candidate is that
+        checkout by construction -- the footing the baseline is judged on.
+        """
+        candidate = self._commit_tree(tree, parent, "evolve candidate (not yet judged)")
+        path = self.judge_worktree_path(iteration)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._git("worktree", "add", "--detach", str(path), candidate)
+        return path
+
+    def commit_frozen(
+        self, tree: str, parent: str, iteration: int, score_dict_json: str
     ) -> str:
+        """Commit the frozen tree on top of `parent`, with the score it was judged at."""
         message = (
             f"evolve({self._run_id}): iteration {iteration} accepted\n\n"
             f"Evolve-Score: {score_dict_json}\n"
         )
-        # Exclude interpreter and tool caches explicitly: the judge runs inside the
-        # worktree, and a target repo without a .gitignore would otherwise have its
-        # bytecode committed as part of every accepted candidate.
-        self._git(
-            "add", "-A", "--", ".", *self._lineage_exclude_pathspecs(), cwd=worktree
-        )
-        staged = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "diff", "--cached", "--quiet"],
-            cwd=str(worktree),
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        if staged.returncode == 0:
-            # `git commit` exits 1 with an empty message on stderr, which surfaced as a
-            # blank LineageError and took the whole run down. A candidate whose only
-            # edits were to protected paths lands here after restoration.
-            raise NoChangesToCommit(
-                "nothing left to commit after protected paths were restored"
-            )
-        self._git(
+        return self._commit_tree(tree, parent, message)
+
+    def _commit_tree(self, tree: str, parent: str, message: str) -> str:
+        return self._git(
             "-c",
             "user.name=freemad-evolve",
             "-c",
             "user.email=evolve@freemad.local",
-            "commit",
+            "commit-tree",
+            tree,
+            "-p",
+            parent,
             "-m",
             message,
-            cwd=worktree,
-        )
-        return self._git("rev-parse", "HEAD", cwd=worktree).strip()
+        ).strip()
+
+    def commit_candidate(
+        self, worktree: Path, iteration: int, score_dict_json: str
+    ) -> str:
+        """Freeze and commit in one step, for callers with nothing to judge in between."""
+        parent = self._git("rev-parse", "HEAD", cwd=worktree).strip()
+        tree = self.freeze_candidate(worktree, parent)
+        return self.commit_frozen(tree, parent, iteration, score_dict_json)
 
     def advance_run_branch(self, new_sha: str, expected_old_sha: str) -> None:
         ref = f"refs/heads/{self.run_branch}"

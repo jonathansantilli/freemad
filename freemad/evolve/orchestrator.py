@@ -281,6 +281,17 @@ class EvolveOrchestrator:
             worktree = lineage.baseline_worktree()
             hashes = lineage.restore_protected(worktree, snapshot.seed_ref)
             verdict = self._judge.judge_worktree(worktree, run_id=run_id)
+            try:
+                lineage.verify_protected(worktree, snapshot.seed_ref)
+            except ProtectedPathTampering as exc:
+                # The judge itself rewrites a file it owns. Every candidate would be
+                # rejected for tampering it did not do, so say so once, now.
+                return self._fatal_stop(
+                    run_id,
+                    snapshot,
+                    "baseline_judge_alters_protected_path: "
+                    + enforce_size(str(exc), 300, "baseline_detail")[0],
+                )
         finally:
             lineage.remove_worktree(0)
         verdict = replace_hashes(verdict, hashes)
@@ -371,7 +382,15 @@ class EvolveOrchestrator:
                     if worker_agent is not None
                     else outcome.agent_ids
                 ),
-                produced_changes=outcome.result_changed_files,
+                # A worker that committed its own work leaves a clean worktree. A worker
+                # the operator failed (timeout, policy violation) stays failed.
+                produced_changes=(
+                    outcome.result_changed_files
+                    or (
+                        not outcome.worker_error
+                        and lineage.head_moved(worktree, tip_before)
+                    )
+                ),
                 diff_stat=lineage.diff_stat(worktree),
                 self_report=outcome.self_report,
                 final_output=outcome.final_output,
@@ -403,7 +422,7 @@ class EvolveOrchestrator:
                 )
 
             try:
-                hashes = lineage.restore_protected(worktree, snapshot.seed_ref)
+                lineage.restore_protected(worktree, snapshot.seed_ref)
             except ProtectedPathTampering as exc:
                 lineage.remove_worktree(iteration)
                 return self._reject(
@@ -416,9 +435,40 @@ class EvolveOrchestrator:
                     score=None,
                     detail=enforce_size(str(exc), 1000, "rejection_detail")[0],
                 )
-            verdict = self._judge.judge_worktree(worktree, run_id=run_id)
             try:
-                lineage.verify_protected(worktree, snapshot.seed_ref)
+                # From here on the candidate is this tree: it is what gets judged and,
+                # if admitted, exactly what gets committed.
+                frozen_tree = lineage.freeze_candidate(worktree, tip_before)
+            except NoChangesToCommit as exc:
+                # The whole diff lived in protected paths that restoration undid, or
+                # in artefacts that never enter the lineage. Nothing to measure.
+                lineage.remove_worktree(iteration)
+                return self._reject(
+                    run_id,
+                    snapshot,
+                    iteration,
+                    variation,
+                    IterationOutcome.WORKER_FAILED,
+                    signature=NO_CHANGES_SIGNATURE,
+                    score=None,
+                    detail=enforce_size(str(exc), 1000, "rejection_detail")[0],
+                )
+            # What the accepted commit will actually show, not the worker's raw diff
+            # (which still counted protected edits and lineage-excluded files).
+            variation = replace(
+                variation, diff_stat=lineage.tree_diff_stat(tip_before, frozen_tree)
+            )
+            # Judged in a fresh checkout of the frozen tree, not where the worker worked.
+            judge_dir = lineage.create_judge_worktree(
+                iteration, frozen_tree, tip_before
+            )
+            try:
+                # Restored again here, so the recorded hashes are of the bytes the
+                # judge reads, and a protected path under a lineage-excluded prefix
+                # (absent from the tree) is present for judging.
+                hashes = lineage.restore_protected(judge_dir, snapshot.seed_ref)
+                verdict = self._judge.judge_worktree(judge_dir, run_id=run_id)
+                lineage.verify_protected(judge_dir, snapshot.seed_ref)
             except ProtectedPathTampering as exc:
                 lineage.remove_worktree(iteration)
                 return self._reject(
@@ -507,26 +557,12 @@ class EvolveOrchestrator:
                     detail=compare_detail or "not better than incumbent",
                 )
 
-            try:
-                sha = lineage.commit_candidate(
-                    worktree,
-                    iteration,
-                    json.dumps(verdict.score.to_dict(), sort_keys=True),
-                )
-            except NoChangesToCommit as exc:
-                # Judged better, but the improvement was measurement noise or lived
-                # entirely in a protected path that restoration undid.
-                lineage.remove_worktree(iteration)
-                return self._reject(
-                    run_id,
-                    snapshot,
-                    iteration,
-                    variation,
-                    IterationOutcome.WORKER_FAILED,
-                    signature=NO_CHANGES_SIGNATURE,
-                    score=verdict.score,
-                    detail=enforce_size(str(exc), 1000, "rejection_detail")[0],
-                )
+            sha = lineage.commit_frozen(
+                frozen_tree,
+                tip_before,
+                iteration,
+                json.dumps(verdict.score.to_dict(), sort_keys=True),
+            )
             tag = lineage.tag_version(iteration, sha)
             lineage.advance_run_branch(sha, tip_before)
 
@@ -938,22 +974,46 @@ class EvolveOrchestrator:
             return snapshot
         if tip == snapshot.best_sha:
             return snapshot
-        for event in reversed(self._store.list_events(snapshot.run_id)):
-            if event.kind != EvolveEventKind.CANDIDATE_COMMITTED:
-                continue
-            if str(event.payload.get("sha")) != tip:
-                break
-            recovered = replace(
-                snapshot,
-                iteration=max(snapshot.iteration, event.iteration + 1),
-                best_iteration=event.iteration,
-                best_sha=tip,
-                best_score=ScoreVector.from_dict(event.payload["score"]),
-                interventions_without_new_best=0,
-            )
-            self._store.update_run(recovered)
-            return recovered
-        return snapshot
+        committed = [
+            e
+            for e in self._store.list_events(snapshot.run_id)
+            if e.kind == EvolveEventKind.CANDIDATE_COMMITTED
+        ]
+        last_committed = committed[-1] if committed else None
+        recorded = (
+            str(last_committed.payload.get("sha"))
+            if last_committed is not None
+            else snapshot.seed_ref
+        )
+        if tip != recorded:
+            # The branch is not where the store says the lineage ends: a crash after
+            # the branch advanced but before the commit event was written, or something
+            # else moved the ref. The store is the record of what was judged, so the
+            # branch goes back to it and the iteration is redone -- adopting an
+            # unrecorded tip would put a commit nobody recorded judging under the
+            # incumbent's score.
+            try:
+                lineage.reset_run_branch(recorded, tip)
+            except LineageError:
+                return snapshot
+            known = {snapshot.seed_ref} | {str(e.payload.get("sha")) for e in committed}
+            if tip not in known:
+                # Only an orphan loses its tag; a rewound branch pointed at a commit
+                # that was genuinely accepted (or at the seed, tagged v0).
+                lineage.delete_version_tags_at(tip)
+            tip = recorded
+        if last_committed is None:
+            return snapshot
+        recovered = replace(
+            snapshot,
+            iteration=max(snapshot.iteration, last_committed.iteration + 1),
+            best_iteration=last_committed.iteration,
+            best_sha=tip,
+            best_score=ScoreVector.from_dict(last_committed.payload["score"]),
+            interventions_without_new_best=0,
+        )
+        self._store.update_run(recovered)
+        return recovered
 
     def _best_envelope(self, run_id: str, snapshot: EvolveRunSnapshot) -> ScoreVector:
         """The best value each component has ever reached — what `max_regress` guards.
