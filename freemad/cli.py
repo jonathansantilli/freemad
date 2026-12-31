@@ -21,7 +21,7 @@ from freemad.evolve.calibration import (
 )
 from freemad.evolve.judge import Judge, target_met
 from freemad.utils.budget import enforce_size
-from freemad.evolve.lineage import Lineage, LineageError
+from freemad.evolve.lineage import Lineage, LineageError, ProtectedPathTampering
 from freemad.evolve.orchestrator import EvolveOrchestrator
 from freemad.evolve.process_control import (
     capture_run_owner,
@@ -512,8 +512,18 @@ def _evolve_validate(config_path: str) -> int:
             if proc_worktree.returncode != 0:
                 problems.append(f"seed worktree failed: {proc_worktree.stderr.strip()}")
             else:
+                tampering: str | None = None
                 try:
-                    verdict = Judge(cfg).judge_worktree(worktree)
+                    # Restore and verify protected paths as the baseline does, so a
+                    # judge that rewrites its own files is caught here, not at run time.
+                    seed_sha = lineage.resolve_ref(cfg.evolve.seed_ref)
+                    try:
+                        lineage.restore_protected(worktree, seed_sha)
+                        verdict = Judge(cfg).judge_worktree(worktree)
+                        lineage.verify_protected(worktree, seed_sha)
+                    except ProtectedPathTampering as exc:
+                        tampering = enforce_size(str(exc), 300, "seed_detail")[0]
+                        verdict = None
                 finally:
                     subprocess.run(
                         ["git", "worktree", "remove", "--force", str(worktree)],
@@ -524,18 +534,24 @@ def _evolve_validate(config_path: str) -> int:
                 # A stage failure is reported on its own: the gate can pass on the
                 # partial score vector left behind when a later stage short-circuits,
                 # which would otherwise let `validate` bless a broken judge.
-                if verdict.failed_stage:
+                if tampering is not None or verdict is None:
+                    problems.append(
+                        "the judge alters a protected path on the unmodified seed, "
+                        f"which would stop a run at its baseline: {tampering}"
+                    )
+                elif verdict.failed_stage:
                     problems.append(
                         f"seed judge stage '{verdict.failed_stage}' fails: "
                         f"{enforce_size((verdict.failure_detail or '').strip(), 300, 'seed_detail')[0]}"
                     )
-                if not verdict.gate_passed:
+                if verdict is not None and not verdict.gate_passed:
                     problems.append(
                         "seed fails its own gate: "
                         + "; ".join(f.describe() for f in verdict.gate_failures)
                     )
                 if (
                     not problems
+                    and verdict is not None
                     and verdict.score is not None
                     and target_met(verdict.score, cfg.evolve.stop.target)
                 ):
@@ -616,7 +632,6 @@ def _calibrate_error(stage: str, error: str) -> int:
 def _evolve_calibrate(config_path: str, runs: int) -> int:
     """Judge the unmodified seed `runs` times and report noise against each epsilon."""
     from freemad.evolve.container import ContainerUnavailable, require_runtime
-    from freemad.evolve.lineage import ProtectedPathTampering
 
     try:
         cfg = load_config(path=config_path)

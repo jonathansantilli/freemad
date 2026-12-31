@@ -83,9 +83,9 @@ operators). A real-domain example lives in `examples/evolve_dependency_update/`.
 ## How an iteration works
 
 ```
-PREPARE -> VARIATION -> JUDGE -> DECIDE -> SUPERVISOR_CHECK -> STOP_CHECK
-     ^                                                              |
-     +--------------------------------------------------------------+
+PREPARE -> VARIATION -> FREEZE -> JUDGE -> DECIDE -> SUPERVISOR_CHECK -> STOP_CHECK
+     ^                                                                        |
+     +------------------------------------------------------------------------+
 ```
 
 1. **VARIATION** — one agent works directly in a git worktree
@@ -94,23 +94,36 @@ PREPARE -> VARIATION -> JUDGE -> DECIDE -> SUPERVISOR_CHECK -> STOP_CHECK
    of debate prose). If an agent times out or raises after leaving a dirty worktree,
    Evolve records the error and still sends that diff to the protected judge. A clean
    worker failure remains `worker_failed`; a dirty failure is measured, never trusted.
-2. **JUDGE** — configured stages run in the worktree; `json_stdout` stages must
+2. **FREEZE** — protected paths are restored from the seed, then the candidate is fixed
+   as a git tree: the iteration's starting commit plus the files the worker left, minus
+   paths that never enter the lineage (a file the seed already tracks under such a path
+   keeps the seed's contents). Only files on disk count — not where the worker
+   left `HEAD`, not commits it made. The judge then gets a **fresh checkout of that
+   tree** in its own worktree, so it measures exactly what the accepted commit will
+   contain — the footing the baseline is judged on — not that plus whatever the worker
+   left behind (an installed dependency, a build cache, a stale `.pyc` beside its
+   source, a transcript). **Your judge stages must work from a clean checkout**: if they
+   need dependencies or a build, a stage has to do it. A candidate with nothing left in
+   it after restoration is rejected here, without judging.
+3. **JUDGE** — configured stages run in the judge's checkout; `json_stdout` stages must
    print exactly `{"components": {...}}` for their declared components; parsing
    is fail-closed.
-3. **DECIDE** — a candidate is committed iff: every judge stage succeeded AND the
+4. **DECIDE** — a candidate is committed iff: every judge stage succeeded AND the
    gate passes AND the comparator says strictly better than the incumbent (beyond
    epsilon) AND no component regresses beyond `max_regress` versus best-ever. A failed
    stage is a rejection on its own: it short-circuits the pipeline, so the gate would
-   otherwise be judging a partial score vector. Accepted candidates are
+   otherwise be judging a partial score vector. The commit is made from the
+   frozen tree, so **nothing written while judging is committed** — result files,
+   caches, lockfiles a stage regenerates. Accepted candidates are
    committed with an `Evolve-Score:` trailer, tagged `evolve/<run>/v<K>`, and the
    run branch advances fast-forward-only via compare-and-swap.
-4. **SUPERVISOR_CHECK** — stall (no commit in `stall_window` iterations) and loop
+5. **SUPERVISOR_CHECK** — stall (no commit in `stall_window` iterations) and loop
    (`loop_threshold` consecutive rejections sharing a failure signature) are
    detected from the event log. On detection, a debate proposes 3-5 new
    directions (schema-validated JSON) that become directives with a TTL. After
    `max_interventions_before_human` interventions without a new best, the run
    parks in `WAITING_FOR_HUMAN` with a concrete question.
-5. **STOP_CHECK** — `stop.target` reached, iteration cap, wall clock, budget,
+6. **STOP_CHECK** — `stop.target` reached, iteration cap, wall clock, budget,
    manual stop, fatal error, or human decline. An *absent* `stop.target` means there is
    no goal-met test, not that the goal is met. Iteration 0 measures the unmodified seed
    as baseline, tags it `v0`, and does not count against `max_iterations`.

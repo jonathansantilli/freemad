@@ -15,7 +15,28 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 - Evolve judge stage `repeats`: run a stage several times and score the median, so one
   lucky measurement cannot become the incumbent
 
+### Changed
+- Evolve commits exactly the tree that was judged. The candidate is frozen as a git tree
+  before judging and the judge runs in a fresh checkout of it, so it no longer sees
+  ignored or lineage-excluded files the worker left behind (ordinary new files are part
+  of the candidate, as before), and files written
+  while judging are no longer swept into the accepted commit. The commit's parent is
+  pinned to the commit the iteration started from, whatever the worker did to `HEAD`.
+  Judge stages must work from a clean checkout, as they already had to for the baseline.
+  A candidate whose whole diff was in protected paths is rejected before judging
+- `evolve validate` restores and verifies protected paths as a run does, and reports a
+  judge that rewrites its own protected files
+
 ### Fixed
+- An evolve worker that commits its own changes is now judged; it was dismissed as having
+  produced no changes because its worktree was clean
+- The diff stat recorded for an accepted evolve candidate is that of the commit, not the
+  worker's raw diff, which also counted restored protected edits and excluded files
+- Resuming an evolve run whose branch is ahead of anything the event store recorded (a
+  crash between advancing the branch and recording the commit) rolls the branch back and
+  redoes the iteration, instead of building on the unrecorded commit under a stale score
+- An evolve judge that rewrites one of its own protected paths now stops the run at the
+  baseline with that reason, instead of rejecting every candidate for tampering
 - A comparator `epsilon` or `max_regress` of NaN or infinity is rejected at load. NaN made
   every comparison false, so any positive difference at all counted as an improvement
 
