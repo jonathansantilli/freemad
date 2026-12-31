@@ -43,6 +43,14 @@ KNOWLEDGE_MAX_CHARS_PER_FILE = 12000
 KNOWLEDGE_MAX_CHARS_TOTAL = 40000
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
 def _knowledge_block(
     knowledge_paths: Sequence[str], root: Optional[Path] = None
 ) -> str:
@@ -71,6 +79,10 @@ def _knowledge_block(
             else [target]
         )
         for path in files:
+            if not _inside(path, root):
+                # A link out of the repository (to a holdout, a key, anything) is not
+                # reference material; inlining it would put it in every prompt.
+                continue
             if budget <= 0:
                 parts.append(
                     "... (remaining reference material omitted: budget exhausted)"

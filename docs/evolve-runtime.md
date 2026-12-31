@@ -241,6 +241,70 @@ Both are part of the judge definition, so changing them mid-run is a `FATAL_ERRO
 any other judge change. Left at their defaults they do not alter a run's manifest hash,
 so runs started before they existed still resume.
 
+## Held-out evaluation
+
+`protected_paths` stop a worker *editing* the judge's files. It can still read them, and
+an agent that can read the benchmark's inputs or the test cases can special-case them:
+every visible check passes, the score rises, and nothing actually got better.
+
+A **holdout** is evaluation material the worker never has in its worktree:
+
+```yaml
+evolve:
+  judge:
+    holdout:
+      - source: ../private/cases      # file or directory OUTSIDE repo_path
+        dest: holdout_cases           # top-level name in the judge's checkout
+    stages:
+      - name: tests                   # public: output feeds back to the agents
+        command: python -m pytest tests -q
+      - name: holdout_eval            # private: runs with the holdout present
+        command: python holdout_cases/run.py
+        parse: json_stdout
+        provides: [holdout_pass_rate]
+        private: true
+    gate:
+      - {component: holdout_pass_rate, op: "==", value: 1}
+```
+
+How it behaves:
+
+- The holdout is copied into the judge's checkout **after every public stage has
+  finished**, immediately before the first private stage. Private stages must come last.
+- **Nothing a private stage prints is recorded** — not in the event log, the graveyard,
+  a failure signature or any prompt. Agents learn that the stage failed and see its
+  declared numeric components; that is all. To debug a private stage, run its command
+  yourself.
+- The holdout is removed from the judge's checkout as soon as the last stage ends (a
+  removal that fails stops the run), and the commit is made from the tree frozen
+  beforehand, so held-out files cannot reach the lineage.
+- The holdout's bytes are part of the fitness hash; where it lives is not, so you can
+  move it. Editing a case mid-run stops the run, as any change of judge does (a run with
+  no recorded hash to compare against does not proceed at all). The judge
+  reads the holdout once and reports the digest of exactly what it placed, so an edit
+  made while a worker was running, or between the check and the judging, is caught too.
+- A candidate that creates the destination path itself is rejected, never overwritten.
+  Any other failure to read or place the holdout stops the run: it is not the
+  candidate's fault.
+- Sources must be regular files and directories: symlinks are refused. Limits are 5000
+  files and 100 MB in total, across all sources; the holdout is held in memory while
+  judging.
+- Reference material (`knowledge_paths`) that links out of the repository is not inlined
+  into prompts, so a stray symlink cannot put the holdout in front of every agent.
+
+What it is **not**:
+
+- **Not a security boundary.** The worker agent runs as you, on your machine. The source
+  directory is one `ls` away for an agent that goes looking, and candidate code running
+  in a private stage can write what it reads anywhere you can — unless the judge runs in
+  a container, which confines it to the checkout that is about to be deleted. The
+  holdout removes the *temptation and the accident*: the cases are not in front of the
+  agent, and no feedback channel carries them.
+- **Not immune to repeated optimisation.** The private components are visible as numbers
+  and the run optimises against them, so over many iterations the holdout becomes a
+  validation set. Report coarse aggregates (a pass rate, not one component per case), and
+  keep a second set outside the run for a final check you make yourself.
+
 ## Running against a real repository
 
 The toy is a fixture. A real repository is bigger, and two things that cost nothing on

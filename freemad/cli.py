@@ -21,6 +21,7 @@ from freemad.evolve.calibration import (
 )
 from freemad.evolve.judge import Judge, target_met
 from freemad.utils.budget import enforce_size
+from freemad.evolve.holdout import HoldoutError
 from freemad.evolve.lineage import Lineage, LineageError, ProtectedPathTampering
 from freemad.evolve.orchestrator import EvolveOrchestrator
 from freemad.evolve.process_control import (
@@ -482,6 +483,21 @@ def _evolve_validate(config_path: str) -> int:
             "evolve.variation.agent_id is required for single_agent variation"
         )
 
+    if cfg.evolve.judge.holdout:
+        from freemad.evolve.holdout import holdout_digest
+
+        try:
+            holdout_digest(cfg)
+        except HoldoutError as e:
+            problems.append(str(e))
+        else:
+            warnings.append(
+                "holdout is a leak-and-temptation control, not a security boundary: "
+                "the worker agent runs as you on this host and could read the holdout "
+                "source if it went looking; private-stage scores are still visible to "
+                "agents, so repeated optimisation makes the holdout a validation set"
+            )
+
     lineage: Lineage | None = None
     if not problems:
         lineage = Lineage(cfg, "validate")
@@ -513,6 +529,7 @@ def _evolve_validate(config_path: str) -> int:
                 problems.append(f"seed worktree failed: {proc_worktree.stderr.strip()}")
             else:
                 tampering: str | None = None
+                holdout_problem: str | None = None
                 try:
                     # Restore and verify protected paths as the baseline does, so a
                     # judge that rewrites its own files is caught here, not at run time.
@@ -524,6 +541,9 @@ def _evolve_validate(config_path: str) -> int:
                     except ProtectedPathTampering as exc:
                         tampering = enforce_size(str(exc), 300, "seed_detail")[0]
                         verdict = None
+                    except HoldoutError as exc:
+                        holdout_problem = str(exc)
+                        verdict = None
                 finally:
                     subprocess.run(
                         ["git", "worktree", "remove", "--force", str(worktree)],
@@ -534,7 +554,9 @@ def _evolve_validate(config_path: str) -> int:
                 # A stage failure is reported on its own: the gate can pass on the
                 # partial score vector left behind when a later stage short-circuits,
                 # which would otherwise let `validate` bless a broken judge.
-                if tampering is not None or verdict is None:
+                if holdout_problem is not None:
+                    problems.append(f"holdout: {holdout_problem}")
+                elif tampering is not None or verdict is None:
                     problems.append(
                         "the judge alters a protected path on the unmodified seed, "
                         f"which would stop a run at its baseline: {tampering}"
@@ -655,6 +677,7 @@ def _evolve_calibrate(config_path: str, runs: int) -> int:
 
     judge = Judge(cfg)
     leftover: list[str] = []
+    holdout_digests: set[str] = set()
 
     def judge_once(index: int) -> Any:
         # A fresh worktree per sample, where a run would put it, with the protected
@@ -682,6 +705,13 @@ def _evolve_calibrate(config_path: str, runs: int) -> int:
                     f"protected paths could not be restored from the seed: {exc}",
                 ) from exc
             verdict = judge.judge_worktree(worktree, run_id=run_id)
+            if verdict.holdout_digest:
+                holdout_digests.add(verdict.holdout_digest)
+                if len(holdout_digests) > 1:
+                    # Different cases are not noise: the samples are not comparable.
+                    raise _CalibrateAbort(
+                        "holdout", "holdout contents changed between calibration runs"
+                    )
             try:
                 lineage.verify_protected(worktree, seed_sha)
             except ProtectedPathTampering as exc:
@@ -695,6 +725,8 @@ def _evolve_calibrate(config_path: str, runs: int) -> int:
             raise _CalibrateAbort("container", str(exc)) from exc
         except (LineageError, OSError, subprocess.TimeoutExpired) as exc:
             raise _CalibrateAbort("repo", str(exc)) from exc
+        except HoldoutError as exc:
+            raise _CalibrateAbort("holdout", str(exc)) from exc
         finally:
             # Also after a failed or interrupted `worktree add`, which can leave a
             # registered checkout behind.
