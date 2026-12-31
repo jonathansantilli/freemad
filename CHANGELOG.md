@@ -6,6 +6,15 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 
 ## [Unreleased]
 
+### Added
+- `freemad evolve calibrate`: judges the unmodified seed several times and reports each
+  comparator component's noise against its `epsilon`, with a recommended value, so a
+  threshold inside the judge's own noise is caught before a run commits noise as progress
+
+### Fixed
+- A comparator `epsilon` or `max_regress` of NaN or infinity is rejected at load. NaN made
+  every comparison false, so any positive difference at all counted as an improvement
+
 ## [2.1.0] - 2026-12-30
 
 The `evolve` and `autonomous` runtimes ship in a release for the first time and are

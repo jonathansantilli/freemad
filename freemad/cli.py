@@ -12,6 +12,13 @@ from typing import Any
 
 from freemad.agents import bootstrap as agent_bootstrap
 from freemad.config import ConfigError, load_config
+from freemad.evolve.calibration import (
+    DEFAULT_RUNS,
+    MAX_RUNS,
+    MIN_RUNS,
+    CalibrationRunError,
+    calibrate,
+)
 from freemad.evolve.judge import Judge, target_met
 from freemad.utils.budget import enforce_size
 from freemad.evolve.lineage import Lineage, LineageError
@@ -266,6 +273,23 @@ def _evolve_main(argv: list[str]) -> int:
         "--config", required=True, help="Path to config file (yaml/json)"
     )
 
+    calibrate_p = sub.add_parser(
+        "calibrate",
+        help="Judge the seed repeatedly and report each component's noise vs epsilon",
+    )
+    calibrate_p.add_argument(
+        "--config", required=True, help="Path to config file (yaml/json)"
+    )
+    calibrate_p.add_argument(
+        "--runs",
+        type=int,
+        default=DEFAULT_RUNS,
+        help=(
+            f"How many times to judge the seed (default {DEFAULT_RUNS}, "
+            f"{MIN_RUNS} to {MAX_RUNS})"
+        ),
+    )
+
     status = sub.add_parser("status", help="Show evolve run status")
     status.add_argument("run_id", help="Run id")
     status.add_argument(
@@ -328,6 +352,10 @@ def _evolve_main(argv: list[str]) -> int:
 
     if args.evolve_command == "validate":
         return _evolve_validate(args.config)
+    if args.evolve_command == "calibrate":
+        if not MIN_RUNS <= args.runs <= MAX_RUNS:
+            parser.error(f"--runs must be between {MIN_RUNS} and {MAX_RUNS}")
+        return _evolve_calibrate(args.config, args.runs)
 
     orch = None
     try:
@@ -578,6 +606,116 @@ def _evolve_validate(config_path: str) -> int:
     result = {"ok": not problems, "problems": problems, "warnings": warnings}
     print(json.dumps(result))
     return 0 if not problems else 2
+
+
+def _calibrate_error(stage: str, error: str) -> int:
+    print(json.dumps({"ok": False, "stage": stage, "error": error}))
+    return 2
+
+
+def _evolve_calibrate(config_path: str, runs: int) -> int:
+    """Judge the unmodified seed `runs` times and report noise against each epsilon."""
+    from freemad.evolve.container import ContainerUnavailable, require_runtime
+    from freemad.evolve.lineage import ProtectedPathTampering
+
+    try:
+        cfg = load_config(path=config_path)
+    except ConfigError as e:
+        return _calibrate_error("config", str(e))
+    if not cfg.evolve.judge.stages:
+        return _calibrate_error(
+            "config", "no judge stages configured under evolve.judge.stages"
+        )
+    run_id = f"calibrate-{uuid.uuid4().hex[:12]}"
+    try:
+        lineage = Lineage(cfg, run_id)
+        lineage.require_clean_repo()
+        seed_sha = lineage.resolve_ref(cfg.evolve.seed_ref)
+        if cfg.evolve.judge.container.enabled:
+            require_runtime(cfg.evolve.judge.container)
+    except (ConfigError, LineageError, OSError, subprocess.TimeoutExpired) as e:
+        return _calibrate_error("repo", str(e))
+    except ContainerUnavailable as e:
+        return _calibrate_error("container", str(e))
+
+    judge = Judge(cfg)
+    leftover: list[str] = []
+
+    def judge_once(index: int) -> Any:
+        # A fresh worktree per sample, where a run would put it, with the protected
+        # paths restored and re-verified exactly as an iteration does.
+        worktree = lineage.worktree_path(index)
+        try:
+            worktree.parent.mkdir(parents=True, exist_ok=True)
+            added = subprocess.run(
+                ["git", "worktree", "add", "--detach", str(worktree), seed_sha],
+                cwd=str(lineage.repo_root),
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+            if added.returncode != 0:
+                # Not a property of one sample: every further run would fail the same way.
+                raise _CalibrateAbort(
+                    "repo", f"seed worktree failed: {added.stderr.strip()}"
+                )
+            try:
+                lineage.restore_protected(worktree, seed_sha)
+            except ProtectedPathTampering as exc:
+                raise _CalibrateAbort(
+                    "repo",
+                    f"protected paths could not be restored from the seed: {exc}",
+                ) from exc
+            verdict = judge.judge_worktree(worktree, run_id=run_id)
+            try:
+                lineage.verify_protected(worktree, seed_sha)
+            except ProtectedPathTampering as exc:
+                raise CalibrationRunError(
+                    f"the judge altered a protected path, which rejects every "
+                    f"candidate in a real run: "
+                    f"{enforce_size(str(exc), 300, 'calibrate_detail')[0]}"
+                ) from exc
+            return verdict
+        except ContainerUnavailable as exc:
+            raise _CalibrateAbort("container", str(exc)) from exc
+        except (LineageError, OSError, subprocess.TimeoutExpired) as exc:
+            raise _CalibrateAbort("repo", str(exc)) from exc
+        finally:
+            # Also after a failed or interrupted `worktree add`, which can leave a
+            # registered checkout behind.
+            lineage.remove_worktree(index)
+            if worktree.exists():
+                leftover.append(str(worktree))
+
+    try:
+        report = calibrate(judge_once, cfg.evolve.judge.comparator, runs)
+    except _CalibrateAbort as abort:
+        return _calibrate_error(abort.stage, abort.detail)
+    finally:
+        _remove_empty_dir(lineage.worktree_path(0).parent)
+    payload = report.to_dict()
+    if leftover:
+        payload["warnings"].append(
+            "could not remove calibration worktree(s): " + ", ".join(leftover)
+        )
+    print(json.dumps(payload))
+    return 0 if report.ok else 2
+
+
+class _CalibrateAbort(Exception):
+    """Calibration cannot continue; carries the stage and detail for the JSON error."""
+
+    def __init__(self, stage: str, detail: str):
+        super().__init__(detail)
+        self.stage = stage
+        self.detail = detail
+
+
+def _remove_empty_dir(path: Path) -> None:
+    try:
+        path.rmdir()
+    except OSError:
+        pass
 
 
 def _run_exists(orch: EvolveOrchestrator, run_id: str) -> bool:
