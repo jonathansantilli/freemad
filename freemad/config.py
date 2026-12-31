@@ -223,6 +223,23 @@ class JudgeStageConfig:
     # median of the runs. One measurement can be a lucky outlier that then blocks every
     # genuinely better candidate.
     repeats: int = 1
+    # Output is withheld from every agent prompt and from the event log; only the
+    # stage's pass/fail and its declared numeric components are recorded. Holdout
+    # inputs are present only while private stages run.
+    private: bool = False
+
+
+@dataclass(frozen=True)
+class HoldoutConfig:
+    """Evaluation material kept outside the repo and shown only to private stages.
+
+    `source` is a file or directory outside `evolve.repo_path` (relative paths resolve
+    against the config file); `dest` is the top-level name it gets in the judge's
+    checkout.
+    """
+
+    source: str
+    dest: str
 
 
 @dataclass(frozen=True)
@@ -250,6 +267,7 @@ class JudgeConfig:
     gate: tuple[GatePredicateConfig, ...] = ()
     comparator: tuple[ComparatorTermConfig, ...] = ()
     protected_paths: tuple[str, ...] = ()
+    holdout: tuple[HoldoutConfig, ...] = ()
     network: bool = False
     container: ContainerConfig = field(default_factory=ContainerConfig)
     # Extra environment variables judge stages and worker commands may see. Everything
@@ -551,6 +569,53 @@ _ENV_PASSTHROUGH_DENYLIST = frozenset(
 )
 
 
+_RESERVED_HOLDOUT_DESTS = frozenset({".git", ".freemad", ".", ".."})
+
+
+def _validate_holdout(judge: JudgeConfig) -> None:
+    # Private stages come last. Holdout files appear before the first of them and stay
+    # until judging ends, so any later stage could print what it read.
+    seen_private = False
+    for stage in judge.stages:
+        if stage.private:
+            seen_private = True
+        elif seen_private:
+            raise ConfigError(
+                f"evolve.judge stage {stage.name} follows a private stage and must be "
+                "private too: holdout files are still present when it runs"
+            )
+    if not judge.holdout:
+        return
+    if not seen_private:
+        raise ConfigError(
+            "evolve.judge.holdout is configured but no stage is private: holdout "
+            "files are only present while private stages run"
+        )
+    dests = [h.dest for h in judge.holdout]
+    if len(dests) != len(set(dests)):
+        raise ConfigError("evolve.judge.holdout dest entries must be unique")
+    for entry in judge.holdout:
+        if not entry.source or "\x00" in entry.source:
+            raise ConfigError("evolve.judge.holdout source must be a non-empty path")
+        dest = entry.dest
+        if (
+            not dest
+            or dest in _RESERVED_HOLDOUT_DESTS
+            or any(ch in dest for ch in "/\\\x00")
+        ):
+            raise ConfigError(
+                f"evolve.judge.holdout dest must be a single top-level name, got "
+                f"{dest!r}"
+            )
+        for protected in judge.protected_paths:
+            first = protected.strip().lstrip("./").split("/", 1)[0]
+            if first == dest:
+                raise ConfigError(
+                    f"evolve.judge.holdout dest {dest!r} overlaps protected path "
+                    f"{protected!r}"
+                )
+
+
 def _validate_relative_path(path_str: str, label: str) -> None:
     if not path_str or not path_str.strip():
         raise ConfigError(f"evolve.{label} entries must be non-empty strings")
@@ -784,6 +849,8 @@ def _validate_evolve(evolve: EvolveConfig, agents: List[AgentConfig]) -> None:
         _validate_relative_path(path_str, "judge.protected_paths")
     if len(evolve.judge.protected_paths) != len(set(evolve.judge.protected_paths)):
         raise ConfigError("evolve.judge.protected_paths entries must be unique")
+
+    _validate_holdout(evolve.judge)
 
     # Supervisor knobs.
     sup = evolve.supervisor
@@ -1123,9 +1190,40 @@ def _coerce_judge_stages(items: Any) -> tuple[JudgeStageConfig, ...]:
                 repeats=_whole_number(
                     item.get("repeats", 1), "evolve.judge stage repeats"
                 ),
+                private=_strict_bool(
+                    item.get("private", False), "evolve.judge stage private"
+                ),
             )
         )
     return tuple(stages)
+
+
+def _strict_bool(value: Any, label: str) -> bool:
+    if not isinstance(value, bool):
+        # bool("false") is True: a quoted value would silently mean the opposite.
+        raise ConfigError(f"{label} must be true or false, got {value!r}")
+    return value
+
+
+def _coerce_holdout(items: Any) -> tuple[HoldoutConfig, ...]:
+    if not items:
+        return ()
+    if not isinstance(items, list):
+        raise ConfigError("evolve.judge.holdout must be a list")
+    out: List[HoldoutConfig] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ConfigError("evolve.judge.holdout entries must be mappings")
+        source, dest = item.get("source"), item.get("dest")
+        if not isinstance(source, str) or not isinstance(dest, str):
+            raise ConfigError(
+                "evolve.judge.holdout entries need string 'source' and 'dest'"
+            )
+        if not source.strip():
+            # Anchoring "" would silently make the config's own directory the holdout.
+            raise ConfigError("evolve.judge.holdout source must be a non-empty path")
+        out.append(HoldoutConfig(source=source.strip(), dest=dest.strip()))
+    return tuple(out)
 
 
 def _str_tuple(items: Any) -> tuple[str, ...]:
@@ -1163,6 +1261,7 @@ def _coerce_evolve(evolve: Dict[str, Any]) -> EvolveConfig:
             gate=_coerce_gate_predicates(judge.get("gate"), "judge.gate"),
             comparator=_coerce_comparator(judge.get("comparator")),
             protected_paths=_str_tuple(judge.get("protected_paths")),
+            holdout=_coerce_holdout(judge.get("holdout")),
             network=bool(judge.get("network", False)),
             container=_coerce_container(judge.get("container")),
             env_passthrough=_str_tuple(judge.get("env_passthrough")),
@@ -1388,6 +1487,22 @@ def _resolve_evolve_paths(cfg: Config, root: Path) -> Config:
             evolve,
             repo_path=_anchor(evolve.repo_path),
             store_path=_anchor(evolve.store_path),
+            judge=replace(
+                evolve.judge,
+                # Anchored without resolving links: a source that *is* a symlink must
+                # still look like one when the holdout is read, so it can be refused.
+                holdout=tuple(
+                    replace(
+                        h,
+                        source=(
+                            h.source
+                            if os.path.isabs(h.source)
+                            else os.path.normpath(os.path.join(str(root), h.source))
+                        ),
+                    )
+                    for h in evolve.judge.holdout
+                ),
+            ),
         ),
     )
 

@@ -12,6 +12,7 @@ from freemad.agents.factory import AgentFactory
 from freemad.config import Config, ConfigError, to_dict
 from freemad.evolve.context import ContextInput, failure_signature, generate_context
 from freemad.evolve.container import ContainerCleanupResult, cleanup_owned_containers
+from freemad.evolve.holdout import HoldoutError, holdout_digest
 from freemad.evolve.judge import (
     Judge,
     compare_scores_detail,
@@ -108,6 +109,15 @@ class EvolveOrchestrator:
             # the store advertising `running` forever.
             self._resolve_agent()
 
+        try:
+            # Read in full now: an oversized or unreadable holdout must fail before a
+            # branch or a run row exists, not halfway through creating them.
+            # Read once: both hashes below describe the same bytes.
+            cases = holdout_digest(self._cfg)
+        except HoldoutError as exc:
+            raise ConfigError(str(exc)) from exc
+        manifest = self.manifest_hash(goal.strip(), cases)
+        fitness = self.fitness_hash(cases)
         run_id = self._store.new_run_id()
         lineage = Lineage(self._cfg, run_id)
         lineage.require_clean_repo()
@@ -122,7 +132,7 @@ class EvolveOrchestrator:
         snapshot = EvolveRunSnapshot(
             run_id=run_id,
             goal=goal.strip(),
-            manifest_hash=self.manifest_hash(goal.strip()),
+            manifest_hash=manifest,
             status=EvolveRunStatus.PENDING,
             seed_ref=seed_ref,
             run_branch=lineage.run_branch,
@@ -137,7 +147,7 @@ class EvolveOrchestrator:
             {
                 "goal": stored.goal,
                 "manifest_hash": stored.manifest_hash,
-                "fitness_hash": self.fitness_hash(),
+                "fitness_hash": fitness,
                 "seed_sha": seed_ref,
             },
         )
@@ -183,6 +193,8 @@ class EvolveOrchestrator:
             return self._fatal_stop(run_id, snapshot, f"lineage failure: {exc}")
         except ConfigError as exc:
             return self._fatal_stop(run_id, snapshot, f"configuration failure: {exc}")
+        except HoldoutError as exc:
+            return self._fatal_stop(run_id, snapshot, f"holdout failure: {exc}")
 
     def pause(self, run_id: str) -> EvolveRunSnapshot:
         snapshot = self._require_run(run_id)
@@ -291,6 +303,13 @@ class EvolveOrchestrator:
                     snapshot,
                     "baseline_judge_alters_protected_path: "
                     + enforce_size(str(exc), 300, "baseline_detail")[0],
+                )
+            if not self._holdout_was_this_runs(snapshot, verdict):
+                return self._fatal_stop(
+                    run_id,
+                    snapshot,
+                    "fitness definition changed mid-run "
+                    "(holdout contents changed before the baseline)",
                 )
         finally:
             lineage.remove_worktree(0)
@@ -482,6 +501,15 @@ class EvolveOrchestrator:
                     detail=enforce_size(str(exc), 1000, "rejection_detail")[0],
                 )
             verdict = replace_hashes(verdict, hashes)
+            if not self._holdout_was_this_runs(snapshot, verdict):
+                # A verdict measured against edited cases is not this run's judge's.
+                lineage.remove_worktree(iteration)
+                return self._fatal_stop(
+                    run_id,
+                    snapshot,
+                    "fitness definition changed mid-run "
+                    "(holdout contents changed during the iteration)",
+                )
             self._emit(
                 run_id,
                 iteration,
@@ -1203,7 +1231,7 @@ class EvolveOrchestrator:
             self._manifest_stamps[run_id] = cached
         return cached
 
-    def manifest_hash(self, goal: str) -> str:
+    def manifest_hash(self, goal: str, measured_holdout: Optional[str] = None) -> str:
         """Goal plus the whole evolve config: what this run *is*.
 
         Section 2.2 asks for two different things and they are not the same value. This
@@ -1211,9 +1239,11 @@ class EvolveOrchestrator:
         goal, the stop conditions, the variation operator or the worker agent is caught
         -- judge-only hashing let `stop.target` be weakened mid-run in silence.
         """
-        return compute_manifest_hash(goal, _hashable_evolve(self._cfg))
+        return compute_manifest_hash(
+            goal, _hashable_evolve(self._cfg, measured_holdout)
+        )
 
-    def fitness_hash(self) -> str:
+    def fitness_hash(self, measured_holdout: Optional[str] = None) -> str:
         """What "better" and "done" mean: the judge, plus `stop.target`.
 
         Section 2.2 re-verifies the judge subsection every iteration. `stop.target` rides
@@ -1222,10 +1252,25 @@ class EvolveOrchestrator:
         Everything else in the section (iteration caps, budgets, supervisor knobs) stays
         out, so resuming with a longer budget is still allowed.
         """
-        evolve = _hashable_evolve(self._cfg)
+        evolve = _hashable_evolve(self._cfg, measured_holdout)
         return compute_manifest_hash(
             "", {"judge": evolve["judge"], "target": evolve["stop"]["target"]}
         )
+
+    def _holdout_was_this_runs(
+        self, snapshot: EvolveRunSnapshot, verdict: JudgeVerdict
+    ) -> bool:
+        """The bytes a verdict was measured against are the ones the run was created with.
+
+        `step` hashes the holdout before an iteration; the worker has run since, on a
+        host where it can reach the source. The judge reports the digest of what it
+        actually placed, so this compares the measurement itself, not a later re-read.
+        """
+        if not verdict.holdout_digest:
+            return True
+        return self.fitness_hash(
+            verdict.holdout_digest
+        ) == self._fitness_hash_at_creation(snapshot)
 
     def _fitness_hash_at_creation(self, snapshot: EvolveRunSnapshot) -> str:
         for event in self._store.list_events(snapshot.run_id):
@@ -1233,6 +1278,13 @@ class EvolveOrchestrator:
                 recorded = event.payload.get("fitness_hash")
                 if recorded:
                     return str(recorded)
+        if self._cfg.evolve.judge.holdout:
+            # With nothing recorded there is nothing to hold the holdout to; falling
+            # back to "whatever it is now" would accept any edit.
+            raise HoldoutError(
+                "this run has no recorded fitness hash, so its holdout cannot be "
+                "verified; start a new run"
+            )
         return self.fitness_hash()
 
     def close(self) -> None:
@@ -1246,11 +1298,16 @@ def replace_hashes(verdict: JudgeVerdict, hashes: Dict[str, str]) -> JudgeVerdic
 # Judge fields added after runs already existed, with the value that means "absent".
 # They are left out of the hashed view at that value, so a run created before the field
 # existed still resumes; set to anything else they are hashed like the rest.
-_LATER_STAGE_DEFAULTS: Tuple[Tuple[str, Any], ...] = (("repeats", 1),)
+_LATER_STAGE_DEFAULTS: Tuple[Tuple[str, Any], ...] = (
+    ("repeats", 1),
+    ("private", False),
+)
 _LATER_COMPARATOR_DEFAULTS: Tuple[Tuple[str, Any], ...] = (("epsilon_rel", 0.0),)
 
 
-def _hashable_evolve(cfg: Config) -> Dict[str, Any]:
+def _hashable_evolve(
+    cfg: Config, measured_holdout: Optional[str] = None
+) -> Dict[str, Any]:
     evolve: Dict[str, Any] = to_dict(cfg)["evolve"]
     judge = evolve["judge"]
     for entries, defaults in (
@@ -1261,4 +1318,16 @@ def _hashable_evolve(cfg: Config) -> Dict[str, Any]:
             for key, default in defaults:
                 if key in entry and entry[key] == default:
                     del entry[key]
+    if judge.get("holdout") and measured_holdout == "":
+        measured_holdout = None
+    if judge.get("holdout"):
+        # The held-out cases are part of what "better" means: hash their bytes, so
+        # editing them mid-run is caught like any other change of judge. Where they
+        # live is not: an identical holdout at another path is the same judge.
+        judge["holdout"] = [entry["dest"] for entry in judge["holdout"]]
+        judge["holdout_digest"] = (
+            holdout_digest(cfg) if measured_holdout is None else measured_holdout
+        )
+    else:
+        judge.pop("holdout", None)
     return evolve

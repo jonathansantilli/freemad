@@ -14,6 +14,11 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
   against, so the bar for "better" keeps pace when the score grows by orders of magnitude
 - Evolve judge stage `repeats`: run a stage several times and score the median, so one
   lucky measurement cannot become the incumbent
+- Evolve held-out evaluation: `judge.holdout` names evaluation material kept outside the
+  repository, copied into the judge's checkout only for stages marked `private`, whose
+  output is recorded nowhere. A candidate that special-cases the inputs it can see no
+  longer passes. A control against leakage, not a security boundary; see
+  `docs/evolve-runtime.md`
 
 ### Changed
 - Evolve commits exactly the tree that was judged. The candidate is frozen as a git tree
@@ -28,6 +33,8 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
   judge that rewrites its own protected files
 
 ### Fixed
+- Evolve reference material (`knowledge_paths`) no longer inlines files that link out of
+  the repository into agent prompts
 - An evolve worker that commits its own changes is now judged; it was dismissed as having
   produced no changes because its worktree was clean
 - The diff stat recorded for an accepted evolve candidate is that of the commit, not the

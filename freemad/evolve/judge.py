@@ -16,6 +16,14 @@ from freemad.config import (
     GatePredicateConfig,
     JudgeStageConfig,
 )
+from freemad.evolve.holdout import (
+    PRIVATE_OUTPUT_WITHHELD,
+    HoldoutCollision,
+    HoldoutSnapshot,
+    load,
+    place,
+    remove,
+)
 from freemad.evolve.models import (
     GateFailure,
     JudgeStageResult,
@@ -273,16 +281,49 @@ class Judge:
         failed_stage: Optional[str] = None
         failure_detail = ""
 
-        for stage in evolve.judge.stages:
-            outcome = self._run_stage(stage, worktree_path, run_id=run_id)
-            stage_results.append(outcome.result)
-            if not outcome.ok:
-                failed_stage = stage.name
-                failure_detail = (
-                    outcome.result.stderr_excerpt or outcome.result.stdout_excerpt
-                )
-                break
-            components.update(outcome.result.parsed_components)
+        placed: Optional[HoldoutSnapshot] = None
+        try:
+            for stage in evolve.judge.stages:
+                if stage.private and evolve.judge.holdout and placed is None:
+                    # Only now, after every public stage has run and reported: nothing
+                    # that could read the holdout has output an agent will see. Read
+                    # once -- the digest in the verdict is of the bytes placed here.
+                    snapshot = load(self._cfg)
+                    try:
+                        place(snapshot, worktree_path)
+                    except HoldoutCollision as exc:
+                        stage_results.append(
+                            JudgeStageResult(
+                                name=stage.name,
+                                command=stage.command,
+                                parse=stage.parse,
+                                stderr_excerpt=str(exc),
+                            )
+                        )
+                        failed_stage = stage.name
+                        failure_detail = str(exc)
+                        break
+                    placed = snapshot
+                outcome = self._run_stage(stage, worktree_path, run_id=run_id)
+                result = outcome.result
+                if stage.private:
+                    # Whatever the stage printed may quote held-out cases. It is
+                    # dropped here, before the verdict exists, so no event, signature,
+                    # graveyard entry or prompt can carry it.
+                    result = replace(
+                        result,
+                        stdout_excerpt="",
+                        stderr_excerpt=("" if outcome.ok else PRIVATE_OUTPUT_WITHHELD),
+                    )
+                stage_results.append(result)
+                if not outcome.ok:
+                    failed_stage = stage.name
+                    failure_detail = result.stderr_excerpt or result.stdout_excerpt
+                    break
+                components.update(result.parsed_components)
+        finally:
+            if placed is not None:
+                remove(placed.dests, worktree_path)
 
         score = ScoreVector(components=dict(components))
         gate_passed, gate_failures = evaluate_gate(score, evolve.judge.gate)
@@ -296,6 +337,7 @@ class Judge:
             failure_detail=enforce_size(
                 failure_detail, STDERR_EXCERPT_CHARS, "judge_failure_detail"
             )[0],
+            holdout_digest=(placed.digest if placed is not None else ""),
         )
 
     def _run_stage(

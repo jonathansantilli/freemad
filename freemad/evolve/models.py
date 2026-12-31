@@ -166,6 +166,9 @@ class JudgeVerdict:
     protected_hashes: Dict[str, str] = field(default_factory=dict)
     failed_stage: Optional[str] = None
     failure_detail: str = ""
+    # Digest of the holdout bytes this verdict was measured against; "" when no
+    # holdout was placed. In-process only: it is checked, not persisted.
+    holdout_digest: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
