@@ -75,7 +75,7 @@ export function InputConsole({ onStartDebate, isDebating }: InputConsoleProps) {
         </div>
       </div>
 
-      <div className="absolute -bottom-4 left-10 right-10 h-[1px] bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
+      <div className="absolute -bottom-4 left-10 right-10 h-px bg-linear-to-r from-transparent via-primary/50 to-transparent" />
     </motion.div>
   );
 }

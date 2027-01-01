@@ -340,7 +340,7 @@ export function ResolutionView({
                     </div>
 
                     <div className="space-y-6">
-                      <h3 className="text-sm font-mono uppercase tracking-widest text-muted-foreground mb-4 flex items-center gap-2">
+                      <h3 className="text-sm font-mono uppercase tracking-widest text-muted-foreground flex items-center gap-2">
                         <GitCompare className="w-4 h-4" /> Final Proposed
                         Solution
                       </h3>
@@ -475,7 +475,7 @@ export function ResolutionView({
 
                 {activeTab === "critique" && (
                   <div className="space-y-4">
-                    <h3 className="text-sm font-mono uppercase tracking-widest text-muted-foreground mb-2 flex items-center gap-2">
+                    <h3 className="text-sm font-mono uppercase tracking-widest text-muted-foreground flex items-center gap-2">
                       Critique Activity
                     </h3>
                     {(() => {
