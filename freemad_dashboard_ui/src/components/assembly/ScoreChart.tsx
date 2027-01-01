@@ -23,7 +23,7 @@ export function ScoreChart({ history, agents }: ScoreChartProps) {
   if (!history || history.length === 0 || agents.length === 0) return null;
 
   return (
-    <div className="w-full h-[200px] mt-4 bg-black/20 rounded-xl border border-white/5 p-4 backdrop-blur-sm">
+    <div className="w-full h-[200px] mt-4 bg-black/20 rounded-xl border border-white/5 p-4 backdrop-blur-xs">
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
           Reasoning Quality Trajectory

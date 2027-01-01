@@ -696,7 +696,7 @@ export function Assembly() {
         )}
       </AnimatePresence>
 
-      <header className="h-16 border-b border-white/10 flex items-center px-8 justify-between bg-black/20 backdrop-blur-sm z-40">
+      <header className="h-16 border-b border-white/10 flex items-center px-8 justify-between bg-black/20 backdrop-blur-xs z-40">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded bg-primary/20 flex items-center justify-center border border-primary/50">
             <div className="w-3 h-3 rounded-full bg-primary animate-pulse" />
@@ -907,7 +907,7 @@ export function Assembly() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-start justify-end bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-start justify-end bg-black/40 backdrop-blur-xs"
             onClick={() => setShowHistory(false)}
           >
             <motion.div

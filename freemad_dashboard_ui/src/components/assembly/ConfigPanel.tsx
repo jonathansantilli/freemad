@@ -141,7 +141,7 @@ export function ConfigPanel({
           size={triggerHasLabel ? "sm" : "icon"}
           className={
             triggerClassName ??
-            "fixed top-6 right-6 z-50 rounded-full w-12 h-12 bg-black/50 backdrop-blur border-white/10 hover:bg-primary/20 hover:border-primary/50 transition-all"
+            "fixed top-6 right-6 z-50 rounded-full w-12 h-12 bg-black/50 backdrop-blur-sm border-white/10 hover:bg-primary/20 hover:border-primary/50 transition-all"
           }
         >
           <Settings2 className="w-5 h-5" />
@@ -162,7 +162,9 @@ export function ConfigPanel({
 
           <div className="flex-1 overflow-y-auto p-6 space-y-8 text-sm">
             <div className="space-y-3">
-              <Label className="text-xs font-mono uppercase text-muted-foreground">
+              {/* block: Tailwind v4 spaces siblings with a bottom margin, which an inline label
+                  ignores. leading-5 keeps the height its line box had while inline. */}
+              <Label className="block text-xs leading-5 font-mono uppercase text-muted-foreground">
                 Agent Configuration
               </Label>
               <Select
