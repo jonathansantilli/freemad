@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 
 ## [Unreleased]
 
+## [2.2.0] - 2027-01-01
+
 ### Added
 - `freemad evolve calibrate`: judges the unmodified seed several times and reports each
   comparator component's noise against its `epsilon`, with a recommended value, so a
@@ -31,6 +33,8 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
   A candidate whose whole diff was in protected paths is rejected before judging
 - `evolve validate` restores and verifies protected paths as a run does, and reports a
   judge that rewrites its own protected files
+- Dashboard UI moved to React 19, Tailwind CSS 4, lucide-react 1 and js-yaml 5. No
+  intended change in appearance beyond Tailwind 4's slightly more saturated palette
 
 ### Fixed
 - Dashboard: a past run chosen from the Runs list now opens; it did nothing unless a
