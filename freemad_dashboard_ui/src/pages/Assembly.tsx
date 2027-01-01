@@ -190,6 +190,8 @@ export function Assembly() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [winnerId, setWinnerId] = useState<string | null>(null);
   const [showResolution, setShowResolution] = useState(false);
+  // A past run opened from the Runs list: there is no live snapshot for it.
+  const [viewingPastRun, setViewingPastRun] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [isDebating, setIsDebating] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -364,6 +366,7 @@ export function Assembly() {
   const startRun = async (requirement: string) => {
     try {
       setRunError(null);
+      setViewingPastRun(false);
       setMessages([]);
       setScoreHistory([]);
       setFinalSolution(null);
@@ -613,7 +616,15 @@ export function Assembly() {
         setResolutionMessages(transcriptMessages);
       }
       if (opts?.openResolution) {
-        setShowResolution(true);
+        if (winning.length > 0) {
+          setViewingPastRun(true);
+          setShowResolution(true);
+        } else {
+          toast({
+            title: "Nothing to show for this run",
+            description: "Its transcript records no winning answer.",
+          });
+        }
       }
     } catch {
       // best-effort only
@@ -630,6 +641,11 @@ export function Assembly() {
   }, [snapshot?.completed, config.autoResolve]);
 
   const hasWinner = !!winnerId && !!snapshot?.completed;
+
+  const closeResolution = () => {
+    setShowResolution(false);
+    setViewingPastRun(false);
+  };
 
   const loadHistoryRuns = async () => {
     setHistoryLoading(true);
@@ -651,7 +667,7 @@ export function Assembly() {
   return (
     <div className="min-h-screen w-full bg-background text-foreground overflow-hidden flex flex-col">
       <AnimatePresence>
-        {showResolution && hasWinner && snapshot && (
+        {showResolution && (hasWinner || (viewingPastRun && !!winnerId)) && (
         <ResolutionView
             agents={agents}
             messages={
@@ -674,8 +690,8 @@ export function Assembly() {
               }
             }}
             answerHolders={answerHolders}
-            onClose={() => setShowResolution(false)}
-            onBackToLive={() => setShowResolution(false)}
+            onClose={closeResolution}
+            onBackToLive={closeResolution}
           />
         )}
       </AnimatePresence>

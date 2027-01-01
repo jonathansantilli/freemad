@@ -33,6 +33,9 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
   judge that rewrites its own protected files
 
 ### Fixed
+- Dashboard: a past run chosen from the Runs list now opens; it did nothing unless a
+  debate had already finished in the same page session. A run with no winning answer
+  says so instead of failing silently
 - Evolve reference material (`knowledge_paths`) no longer inlines files that link out of
   the repository into agent prompts
 - An evolve worker that commits its own changes is now judged; it was dismissed as having
