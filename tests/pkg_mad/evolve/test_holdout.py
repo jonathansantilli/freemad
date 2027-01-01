@@ -33,6 +33,9 @@ from tests.pkg_mad.evolve.test_commit_what_was_judged import WritingAgent, _show
 from tests.pkg_mad.evolve.test_orchestrator import _git, make_config
 
 SECRET = "HELDOUT-CASE-7f3a91"
+# A held-out input. Long enough that it cannot turn up by chance in a recorded
+# timestamp, duration or commit hash, which a short number such as 250 did.
+HELD_OUT_INPUT = 918273645
 
 SLOW = "def double(x):\n    return x + x\n"
 HONEST = "QUALITY = 2\n\n\ndef double(x):\n    return 2 * x\n"
@@ -82,7 +85,7 @@ def _seed(tmp_path: Path) -> Path:
 def _holdout(tmp_path: Path) -> Path:
     source = tmp_path / "private" / "cases"
     source.mkdir(parents=True)
-    (source / "cases.json").write_text(json.dumps([10, 250, -4, 1]))
+    (source / "cases.json").write_text(json.dumps([10, HELD_OUT_INPUT, -4, 1]))
     (source / "run.py").write_text(RUNNER)
     return source
 
@@ -218,7 +221,7 @@ class TestNothingLeaks:
         )
         recorded = _everything_recorded(orch, final.run_id)
         assert SECRET not in recorded
-        assert "250" not in recorded  # a held-out input
+        assert str(HELD_OUT_INPUT) not in recorded
         if strict:
             assert PRIVATE_OUTPUT_WITHHELD in recorded
             assert _outcomes(orch, final.run_id)[0] == (
@@ -241,7 +244,7 @@ class TestNothingLeaks:
         orch.run(orch.create_run("make double better").run_id)
         assert len(goals) == 2
         assert "holdout_eval" in goals[1]  # it is told *that* it failed
-        assert SECRET not in goals[1] and "250" not in goals[1]
+        assert SECRET not in goals[1] and str(HELD_OUT_INPUT) not in goals[1]
 
 
 class TestPlacement:
@@ -294,7 +297,12 @@ class TestPlacement:
         judge_dir = tmp_path / "judge"
         judge_dir.mkdir()
         place(load(cfg), judge_dir)
-        assert json.loads((judge_dir / "holdout_cases").read_text()) == [10, 250, -4, 1]
+        assert json.loads((judge_dir / "holdout_cases").read_text()) == [
+            10,
+            HELD_OUT_INPUT,
+            -4,
+            1,
+        ]
 
     def test_limits_are_totals_across_sources(self, tmp_path, monkeypatch) -> None:
         import freemad.evolve.holdout as holdout_module
@@ -366,7 +374,7 @@ class TestPlacement:
         judge_dir.mkdir()
         place(snapshot, judge_dir)
         placed = json.loads((judge_dir / "holdout_cases" / "cases.json").read_text())
-        assert placed == [10, 250, -4, 1]
+        assert placed == [10, HELD_OUT_INPUT, -4, 1]
         assert snapshot.digest != holdout_digest(cfg)
 
 
