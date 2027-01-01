@@ -21,7 +21,7 @@ import {
 import type { SimulationConfig } from "@/lib/assemblyTypes";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import yaml from "js-yaml";
+import { load as loadYaml } from "js-yaml";
 
 interface ConfigPanelProps {
   onConfigChange: (config: SimulationConfig) => void;
@@ -123,7 +123,7 @@ export function ConfigPanel({
   const parsedAgents = (() => {
     if (!overrideYaml) return [];
     try {
-      const obj = yaml.load(overrideYaml) as { agents?: Array<{ id?: string }> } | null;
+      const obj = loadYaml(overrideYaml) as { agents?: Array<{ id?: string }> } | null;
       const agents = obj?.agents ?? [];
       return agents
         .map((a) => a?.id)
