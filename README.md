@@ -137,7 +137,7 @@ This section covers all three runtimes. The commands that need no credentials we
 ```bash
 # With Poetry (recommended)
 poetry install
-poetry run freemad --version     # prints the installed package version, e.g. 2.1.0
+poetry run freemad --version     # prints the installed package version, e.g. 2.2.0
 
 # With pip
 pip install -e .
@@ -672,8 +672,8 @@ If you use this implementation in your research, please cite it (machine-readabl
 @software{freemad2025,
   author = {Santilli, Jonathan},
   title = {FREE-MAD: Consensus-Free Multi-Agent Debate Implementation},
-  version = {2.1.0},
-  year = {2026},
+  version = {2.2.0},
+  year = {2027},
   url = {https://github.com/jonathansantilli/freemad}
 }
 ```
